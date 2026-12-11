@@ -1,0 +1,62 @@
+# Dijitalİkiz Developer SDK & API Summary (llms.txt)
+
+> Official open-source SDK, React UI kit, Python SDK, MCP server, and starter examples for https://dijitalikiz.app (MIT License).
+
+## Core Security & Auth
+- Base URL: `https://dijitalikiz.app`
+- Auth Header (server-to-server ONLY): `X-API-Key: dk_live_…` or `Authorization: Bearer dk_live_…`
+- NEVER expose `DIJITALIKIZ_API_KEY` to browsers. Use a server BFF proxy (`/api/ikiz/*`).
+- Scopes: `ikiz:oku`, `ikiz:yaz`, `bilgi:yaz`, `oturum`, `kullanim:oku`, `ses:uret`, `medya:oku`.
+- Error JSON envelope: `{"hata": {"kod": "...", "mesaj": "...", "istek_id": "...", "ayrinti": ...}}`.
+
+## Key Endpoints (`/v1`)
+- `GET /health` — Health check (no auth)
+- `GET /v1/surum` — Server version, tenant, key environment & scopes
+- `GET /v1/ikizler` — List twins (`ikiz:oku`)
+- `PUT /v1/ikizler/{dis_id}` — Upsert twin (`ikiz:yaz`)
+- `GET /v1/ikizler/{dis_id}` — Get twin details, consent, permissions, production status (`ikiz:oku`)
+- `DELETE /v1/ikizler/{dis_id}` — Delete twin (`ikiz:yaz`)
+- `POST /v1/ikizler/{dis_id}/bilgiler` — Add RAG passage, max 4,000 chars (`bilgi:yaz`)
+- `GET /v1/ikizler/{dis_id}/bilgiler` — List RAG passages (`ikiz:oku`)
+- `DELETE /v1/ikizler/{dis_id}/bilgiler/{parca_id}` — Delete passage (`bilgi:yaz`)
+- `POST /v1/ikizler/{dis_id}/ara` — Semantic search (`ikiz:oku`)
+- `POST /v1/ikizler/{dis_id}/prompt` — Build system prompt with persona + RAG (`ikiz:oku`)
+- `POST /v1/ikizler/{dis_id}/oturumlar` — Open session: `mod` in `video|ses|metin` (`oturum`)
+- `GET /v1/oturumlar/{oturum_id}` — Poll session state (`hazirlaniyor` -> `acik` -> `kapali`)
+- `POST /v1/oturumlar/{oturum_id}/whep` — Relay browser SDP offer (`application/sdp`) -> 201 SDP answer
+- `DELETE /v1/oturumlar/{oturum_id}/whep` — Close WHEP stream
+- `POST /v1/oturumlar/{oturum_id}/hazir` — Trigger greeting once WebRTC is connected
+- `POST /v1/oturumlar/{oturum_id}/nabiz` — Heartbeat every 15s (`{konusuyor: boolean}`); 45s timeout
+- `POST /v1/oturumlar/{oturum_id}/mesajlar` — Send user text (202 in video/ses; 200 `{yanit, kaynaklar, imza}` in metin)
+- `POST /v1/oturumlar/{oturum_id}/kes` — Interrupt/mute twin (204)
+- `POST /v1/oturumlar/{oturum_id}/soyle` — Verbatim speech, ready assistants only (202)
+- `POST /v1/oturumlar/{oturum_id}/soz-adayi` — End-of-turn latency hint
+- `POST /v1/oturumlar/{oturum_id}/stt/jeton` — Single-use live streaming STT token (`dil: "auto"` for multilingual auto-detection, optional `sozluk` up to 200 domain terms) -> connect to `WS /v1/oturumlar/{oturum_id}/stt/akis`
+- `GET /v1/oturumlar/{oturum_id}/son-sozler` — Recent twin utterances for subtitles/echo guard
+- `DELETE /v1/oturumlar/{oturum_id}` — Close session immediately (stops billing)
+- `GET /v1/kullanim` — Usage breakdown (`baslangic`, `bitis`, `kanal=api|widget|hepsi`, `ikiz_id`) (`kullanim:oku`)
+- `POST /v1/ikizler/{dis_id}/seslendir` — Clone voice TTS (`mp3|wav`, max 1500 chars, <=160/chunk, <=40 digits, timeout >=180s) (`ses:uret`)
+- `GET /v1/ikizler/{dis_id}/karsilama-klibi` & `/video`, `/portre`, `/dinleme-donguleri` (`medya:oku`)
+
+## Live Credit Costs (`dakika_yukari` ceiling rounding, 1 credit = 1000 `kredi_milli`)
+- Custom Twin API session (`api_dk`): 20 credits/min
+- Panel / Widget session (`panel_dk`, `widget_dk`): 18 credits/min
+- Ready Assistant (`asistan_dk_rt`): 4.5 credits/min; Pro (`asistan_dk_rt_pro`): 10 credits/min
+- Twin production (`ikiz_uretimi`): 400 credits; Rebuild (`yeniden_olustur`): 100 credits
+
+## 9 Ready Assistants (add to workspace in panel, then fetch your `dis_id` via `GET /v1/ikizler`)
+- Defne: Scene-based English Speaking Coach (6 visual roleplay scenes)
+- Simüle Hasta: Medical Education Simulated Patient (OSCE — 20 cases, 208 exams)
+- Elif: Corporate Training & Onboarding
+- Murat: University & Academic Advisor
+- Ayşe: Customer Service & Support
+- Zeynep: HR & Pre-screening Interview
+- Can: Trade Fair Booth & Product Showcase
+- Kerem: Enterprise Sales & Solutions Consultant
+- Emre: Business English & Presentation Coach
+
+## Docs & Packages
+- Full OpenAPI spec: `openapi/ikiz-api.yaml`
+- Guides: `docs/credits-and-limits.md`, `docs/webrtc-whep-guide.md`, `docs/kiosk-guide.md`, `docs/widget-guide.md`, `docs/ready-assistants.md`
+- Packages: `packages/js` (`@dijitalikiz/sdk`), `packages/react` (`@dijitalikiz/react`), `packages/python` (`dijitalikiz`), `packages/mcp-server` (`@dijitalikiz/mcp-server`)
+- Examples: `examples/01-nextjs-starter`, `examples/02-vite-express-kiosk`, `examples/03-cloudflare-worker`, `examples/04-python-tts-rag`, `examples/05-widget-html`

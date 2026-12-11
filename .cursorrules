@@ -1,0 +1,18 @@
+# Dijitalİkiz AI Vibe-Coder Rules (.cursorrules)
+
+When integrating dijitalikiz.app:
+1. NEVER expose DIJITALIKIZ_API_KEY to client/browser code (no NEXT_PUBLIC_, VITE_, or browser fetch to /v1). Always route through a server BFF proxy (/api/ikiz/*).
+2. Use https://dijitalikiz.app as the default base URL and X-API-Key or Authorization: Bearer headers on the server.
+3. Exact /v1 paths are Turkish (see openapi/ikiz-api.yaml). Use flat /v1/oturumlar/{oturum_id}/* endpoints, NOT deprecated nested twin session endpoints.
+4. For video/audio sessions:
+   - POST /v1/ikizler/{dis_id}/oturumlar { mod: "video" | "ses" } -> 202 (hazirlaniyor)
+   - Poll GET /v1/oturumlar/{oturum_id} every 2s until durum === "acik"
+   - Exchange browser WebRTC SDP offer via BFF -> POST /v1/oturumlar/{oturum_id}/whep (Content-Type: application/sdp) -> 201 SDP answer
+   - Call POST /v1/oturumlar/{oturum_id}/hazir once when media connects
+   - Send POST /v1/oturumlar/{oturum_id}/nabiz { konusuyor } every 15s (45s silence = kopma)
+   - Send user turns via POST /v1/oturumlar/{oturum_id}/mesajlar { metin }
+   - Interrupt twin via POST /v1/oturumlar/{oturum_id}/kes
+   - ALWAYS close with DELETE /v1/oturumlar/{oturum_id} on end/pagehide/beforeunload to stop credit billing.
+5. Error envelope is always { hata: { kod, mesaj, istek_id, ayrinti? } }. Respect Retry-After on 409 canli_mesgul, 429 oran_asildi/ses_mesgul, and 503 ses_mesgul.
+6. For TTS (POST /v1/ikizler/{dis_id}/seslendir): timeout >= 180s, max 1500 chars total, max 160 chars per sentence/comma chunk, max 40 digits.
+7. Prefer @dijitalikiz/sdk (server), @dijitalikiz/react (client), dijitalikiz (Python), or w.js (zero-backend widget). Use sandbox mode while developing UI to save credits.

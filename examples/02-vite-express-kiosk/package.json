@@ -1,0 +1,23 @@
+{
+  "name": "dijitalikiz-vite-express-kiosk",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev:server": "node server.mjs",
+    "dev:web": "vite",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@dijitalikiz/react": "file:../../packages/react",
+    "@dijitalikiz/sdk": "file:../../packages/js",
+    "express": "^4.21.2",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.0"
+  }
+}

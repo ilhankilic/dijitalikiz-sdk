@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Dijitalİkiz 5 Satırlık Web Widget & Panel Kiosk Örneği</title>
+  </head>
+  <body style="font-family: system-ui, sans-serif; max-width: 720px; margin: 40px auto; padding: 0 16px">
+    <h1>Dijitalİkiz Web Widget (Arka Uçsuz)</h1>
+    <p>
+      Aşağıdaki tek <code>&lt;script&gt;</code> satırı sitenizin köşesine konuşan dijital ikiz ekler.
+      Widget kimliğinizi (<code>wg_…</code>) panelde alan adı izin listesiyle birlikte oluşturabilirsiniz.
+    </p>
+
+    <div style="display: flex; gap: 10px; margin: 20px 0">
+      <button onclick="window.dzWidget?.ac()">Widget'ı Aç</button>
+      <button onclick="window.dzWidget?.kapat()">Widget'ı Kapat</button>
+    </div>
+
+    <hr style="margin: 32px 0" />
+    <h2>Panel Kiosk Başlatıcı (Ayrı Chrome Profilinde Önerilir)</h2>
+    <p>Panelden aldığınız <code>https://dijitalikiz.app/kiosk#ks_…</code> bağlantısını doğrudan açabilir veya gömebilirsiniz:</p>
+    <input id="kioskUrl" placeholder="https://dijitalikiz.app/kiosk#ks_..." style="width: 70%; padding: 8px" />
+    <button onclick="const u = document.getElementById('kioskUrl').value; if (u) window.open(u, '_blank', 'noopener');">
+      Kiosk'u Yeni Sekmede Aç
+    </button>
+
+    <!-- 1. Tek satır Dijitalİkiz Web Widget -->
+    <script
+      src="https://w.dijitalikiz.app/w.js"
+      data-widget="wg_xxxxxxxxxxxx"
+      referrerpolicy="no-referrer"
+      async
+    ></script>
+  </body>
+</html>

@@ -1,0 +1,4561 @@
+openapi: 3.1.0
+info:
+  title: ikiz-api
+  version: 0.70.14
+  summary: Dijital ikiz API'si — ikiz kaydı, bilgi tabanı, anlamsal arama, persona, canlı görüşme
+  description: |
+    **Dijital ikiz API'si.** İkizlerinizi, bilgi tabanlarını ve görüşmelerini sunucunuzdan yönetirsiniz.
+
+    **Kimlik:** `X-API-Key: <kid>.<sır>` ya da `Authorization: Bearer <kid>.<sır>`. Anahtarı panelin **API** sayfasında
+    üretirsiniz (`dk_live_…` / `dk_test_…`); değer yalnız üretimde bir kez gösterilir. 🔴 Anahtarı YALNIZ sunucunuzda
+    kullanın, tarayıcı koduna koymayın (tarayıcıdan `/v1` çağrısı desteklenmez; tarayıcıda görüşme için widget'ı kullanın).
+    Her anahtar yalnız kendi çalışma alanınızın verisini görür; başka alanın kaydı **404** döner.
+
+    **Kapsamlar:** `ikiz:oku` (ikizleri ve bilgi tabanını oku, ara, prompt al), `ikiz:yaz` (ikiz oluştur, güncelle, sil;
+    rıza, ses kaydı, yüz dosyası ve görüntü üretimi),
+    `bilgi:yaz` (bilgi parçası ekle/sil), `oturum` (görüşme aç ve yönet), `kullanim:oku` (kullanımı oku), `ses:uret`
+    (ikizin sesiyle metin seslendir) ve `medya:oku` (karşılama klibi ve portre). Kapsamı
+    yetmeyen istek **403 `kapsam_yok`** (`ayrinti.gereken`). İkiz üretimi uçları (rıza, ses, yüz dosyası, üretim) kapsamı
+    anahtarda AÇIKÇA ister: her şeye yetkili eski anahtarlar bu uçları çağıramaz. Test anahtarı (`dk_test_`) canlı anahtarla aynı yetkidedir
+    ve aynı veriye yazar; fark etiket ve kullanım raporundaki ayrı sayımdır.
+
+    **Oran:** gömme/çıkarım yapan uçlarda (bilgi ekleme, arama, prompt, görüşme açma, mesaj) anahtar başına dakikada 60
+    (anlık 20), çalışma alanı toplamı dakikada 120; tüm `/v1` için anahtar başına dakikada 600. Aşımda **429
+    `oran_asildi`** + `Retry-After`.
+
+    **Eskiyen uçlar:** iç içe `/v1/ikizler/{dis_id}/oturumlar` (GET, DELETE) ve `/v1/ikizler/{dis_id}/mesaj`
+    `Deprecation` başlığı taşır; yeni entegrasyonlar düz `/v1/oturumlar/…` yollarını kullanır.
+
+    **Hata gövdesi:** `{"hata": {"kod", "mesaj", "istek_id"[, "ayrinti"]}}` — girdi değeri hata metnine yansımaz.
+servers:
+- url: https://dijitalikiz.app
+  description: Resmi Dijitalİkiz üretim API adresi (Production API).
+tags:
+- name: saglik
+  description: Sağlık ve sürüm.
+- name: ikiz
+  description: İkiz yaşam döngüsü (oluştur, oku, güncelle, sil).
+- name: bilgi
+  description: Bilgi tabanı — eklenen her parça anlamsal aramaya hazır olarak saklanır.
+- name: rag
+  description: Anlamsal arama ve ikizin sistem promptu.
+- name: oturum
+  description: Görüşmeler (görüntülü, sesli; metin modu ayrıca açılır).
+- name: medya
+  description: İkizin sesiyle seslendirme, karşılama klibi ve portre.
+- name: uretim
+  description: 'İkiz üretimi: rıza, ses kaydı, yüz dosyası ve görüntü üretimi.'
+- name: kullanim
+  description: Kullanım raporu.
+security:
+- ApiKeyAuth: []
+- BearerAuth: []
+x-genel-hatalar:
+  '401':
+  - anahtar_eksik
+  - anahtar_gecersiz
+  - anahtar_iptal
+  '403':
+  - host_izinsiz
+  - yetki_yok
+  - alan_askida
+  - kapsam_yok
+  '404':
+  - bulunamadi
+  '405':
+  - yontem_izinsiz
+  '422':
+  - dogrulama_hatasi
+  '500':
+  - ic_hata
+  '502':
+  - gomme_ulasilmaz
+  - gomme_hatasi
+  - gomme_boyut
+  - gomme_eksik
+  - canli_ulasilmaz
+  - canli_hatasi
+  - srs_ulasilmaz
+  - whep_hatasi
+  '503':
+  - anahtar_tanimsiz
+  - gomme_anahtar_yok
+  - gomme_kimlik
+  - servis_yapilandirilmadi
+  '504':
+  - gomme_zaman_asimi
+  - canli_zaman_asimi
+  '429':
+  - gomme_oran_siniri
+  - oran_asildi
+paths:
+  /health:
+    get:
+      tags:
+      - saglik
+      summary: Sağlık (kimliksiz)
+      x-ozet-en: Health (no authentication)
+      description: Kimliksiz sağlık yoklaması; veritabanı ve anahtar yapılandırması hazırsa 200.
+      security: []
+      responses:
+        '200':
+          description: Başarılı
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+            X-Ikiz-Surum:
+              $ref: '#/components/headers/X-Ikiz-Surum'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Saglik'
+        '503':
+          description: Sunucu hatası
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Saglik'
+  /v1/surum:
+    get:
+      tags:
+      - saglik
+      summary: Sürüm ve anahtar bilgisi
+      x-ozet-en: Version and key information
+      description: |
+        Sunucu sürümü ve isteğin anahtarının kiracısı, adı, ortamı ve kapsamları. Kapsam gerekmez. İç servis
+        adresleri müşteri anahtarına dönmez.
+      responses:
+        '200':
+          description: Sürüm bilgisi
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Surum'
+        '401':
+          $ref: '#/components/responses/Kimliksiz'
+        '503':
+          $ref: '#/components/responses/AnahtarYok'
+  /v1/ikizler:
+    get:
+      tags:
+      - ikiz
+      summary: İkizleri listele
+      x-kapsam: ikiz:oku
+      x-ozet-en: List your twins
+      parameters:
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+          default: 50
+      - name: offset
+        in: query
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+      responses:
+        '200':
+          description: Başarılı
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IkizListesi'
+        '401':
+          $ref: '#/components/responses/Kimliksiz'
+        '503':
+          $ref: '#/components/responses/AnahtarYok'
+  /v1/ikizler/{dis_id}:
+    parameters:
+    - $ref: '#/components/parameters/DisId'
+    put:
+      tags:
+      - ikiz
+      summary: İkiz oluştur ya da güncelle (idempotent)
+      x-kapsam: ikiz:yaz
+      x-ozet-en: Create or update a twin (idempotent)
+      description: |
+        Verilmeyen alanlar korunur; `persona` sığ birleşir. Bilinmeyen alan 422. Müşteri anahtarı `ses_id`/`avatar_id`
+        yazamaz ve ikizi yalnız rıza, ses ve görüntü zinciri tamamsa `hazir` yapabilir (409 `yonetilen_alan`,
+        `ayrinti.eksikler`); yeni ikiz planınızın ikiz sınırına tabidir (409 `ikiz_tavani`). Ses ve görüntü panelden ya
+        da ikiz üretimi uçlarıyla (`…/riza`, `…/ses`, `…/varliklar`, `…/uret`) üretilir; son eksik kapanınca `taslak` ikiz
+        kendiliğinden `hazir` olur.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IkizYaz'
+      responses:
+        '200':
+          description: Başarılı
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ikiz'
+        '401':
+          $ref: '#/components/responses/Kimliksiz'
+        '409':
+          description: Ses/avatar yönetilen alandır ya da ikiz eksikken yayına alınamaz; plan ikiz sınırı doldu; hazır asistan
+            düzenlenemez
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - yonetilen_alan
+          - ikiz_tavani
+          - asistan_kilitli
+        '422':
+          $ref: '#/components/responses/Gecersiz'
+        '503':
+          $ref: '#/components/responses/AnahtarYok'
+    get:
+      tags:
+      - ikiz
+      summary: İkizi oku
+      x-kapsam: ikiz:oku
+      x-ozet-en: Get a twin
+      description: |
+        İkizin alanları; ayrıca seslendirme için rıza DURUMU (`riza`), ikiz başına izinler (`izinler`) ve üretim durumu
+        (`eksikler`, `uretim`, `uretim_bedeli`). Bu alanlar yalnız bu tekil uçta döner (liste ve PUT yanıtı değişmedi). Kişisel veri (ad, belge, imza, e-posta, rıza metni ya da
+        kimliği) dönmez.
+
+        **0.46.0 (ekleme, kırmaz):** `dil` (ikizin birincil dili) ve `diller` (ikizin konuşabildiği diller; birincil dil
+        her zaman içindedir). Karşılama klibinin ve seslendirmenin dilini buna göre seçebilirsiniz.
+      responses:
+        '200':
+          description: Başarılı
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IkizAyrinti'
+        '401':
+          $ref: '#/components/responses/Kimliksiz'
+        '404':
+          $ref: '#/components/responses/Yok'
+        '503':
+          $ref: '#/components/responses/AnahtarYok'
+    delete:
+      tags:
+      - ikiz
+      summary: İkizi sil (bilgi parçaları silinir; oturum geçmişi kalır)
+      x-kapsam: ikiz:yaz
+      x-ozet-en: Delete a twin (passages are deleted; session history is kept)
+      description: |
+        İkizi ve bilgi parçalarını siler; oturum geçmişi kalır. Panelde rıza/ses/görüntü kaydı olan ikiz buradan silinmez
+        (409 `yonetilen_silme_gerekli`); süren bir görüşme varken 409 `ikiz_oturumda`.
+      responses:
+        '204':
+          description: Başarılı
+        '401':
+          $ref: '#/components/responses/Kimliksiz'
+        '404':
+          $ref: '#/components/responses/Yok'
+        '409':
+          description: İstemci hatası
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - yonetilen_silme_gerekli
+          - varsayilan_ikiz
+          - ikiz_oturumda
+          - asistan_kilitli
+        '503':
+          $ref: '#/components/responses/AnahtarYok'
+  /v1/ikizler/{dis_id}/bilgiler:
+    parameters:
+    - $ref: '#/components/parameters/DisId'
+    post:
+      tags:
+      - bilgi
+      summary: Bilgi parçası ekle
+      x-kapsam: bilgi:yaz
+      x-ozet-en: Add a knowledge passage
+      description: |
+        Parça anlamsal aramaya gömülerek saklanır; gömme başarısızsa kaydedilmez. Tavanı aşan içerik 413 (sessizce
+        kırpılmaz).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BilgiEkle'
+      responses:
+        '201':
+          description: Başarılı
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Bilgi'
+        '401':
+          $ref: '#/components/responses/Kimliksiz'
+        '404':
+          $ref: '#/components/responses/Yok'
+        '409':
+          description: İstemci hatası
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - bilgi_tavani
+          - asistan_kilitli
+        '413':
+          description: İstemci hatası
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - icerik_uzun
+        '422':
+          $ref: '#/components/responses/Gecersiz'
+        '503':
+          $ref: '#/components/responses/AnahtarYok'
+    get:
+      tags:
+      - bilgi
+      summary: Bilgi parçalarını listele (vektör dönmez)
+      x-kapsam: ikiz:oku
+      x-ozet-en: List knowledge passages
+      parameters:
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 500
+          default: 100
+      - name: offset
+        in: query
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+      responses:
+        '200':
+          description: Başarılı
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BilgiListesi'
+        '401':
+          $ref: '#/components/responses/Kimliksiz'
+        '404':
+          $ref: '#/components/responses/Yok'
+        '503':
+          $ref: '#/components/responses/AnahtarYok'
+  /v1/ikizler/{dis_id}/bilgiler/{parca_id}:
+    parameters:
+    - $ref: '#/components/parameters/DisId'
+    - name: parca_id
+      in: path
+      required: true
+      schema:
+        type: integer
+    delete:
+      tags:
+      - bilgi
+      summary: Bilgi parçasını sil
+      x-kapsam: bilgi:yaz
+      x-ozet-en: Delete a passage
+      responses:
+        '204':
+          description: Başarılı
+        '401':
+          $ref: '#/components/responses/Kimliksiz'
+        '404':
+          description: İstemci hatası
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - bilgi_yok
+        '503':
+          $ref: '#/components/responses/AnahtarYok'
+  /v1/ikizler/{dis_id}/ara:
+    parameters:
+    - $ref: '#/components/parameters/DisId'
+    post:
+      tags:
+      - rag
+      summary: Bilgi tabanında anlamsal arama
+      x-kapsam: ikiz:oku
+      x-ozet-en: Semantic search in the knowledge base
+      description: Skorlu parçalar (kosinüs benzerliği, azalan). Ham aramadır; bağlam tavanı uygulanmaz.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AraIstek'
+      responses:
+        '200':
+          description: Başarılı
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AraSonuc'
+        '401':
+          $ref: '#/components/responses/Kimliksiz'
+        '404':
+          $ref: '#/components/responses/Yok'
+        '422':
+          $ref: '#/components/responses/Gecersiz'
+        '503':
+          $ref: '#/components/responses/AnahtarYok'
+  /v1/ikizler/{dis_id}/prompt:
+    parameters:
+    - $ref: '#/components/parameters/DisId'
+    post:
+      tags:
+      - rag
+      summary: Sistem promptu üret (persona + RAG bağlamı)
+      x-kapsam: ikiz:oku
+      x-ozet-en: Build the system prompt (persona + retrieved context)
+      description: |
+        `sorgu` verilmezse yalnız persona içeren prompt döner. `baglam_ayri: true` → prompt ikiz için sabit, bağlam ayrı
+        `baglam` alanında.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PromptIstek'
+      responses:
+        '200':
+          description: Başarılı
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PromptSonuc'
+        '401':
+          $ref: '#/components/responses/Kimliksiz'
+        '404':
+          $ref: '#/components/responses/Yok'
+        '422':
+          $ref: '#/components/responses/Gecersiz'
+        '503':
+          $ref: '#/components/responses/AnahtarYok'
+  /v1/ikizler/{dis_id}/oturumlar:
+    parameters:
+    - $ref: '#/components/parameters/DisId'
+    post:
+      tags:
+      - oturum
+      summary: Görüşme aç
+      x-kapsam: oturum
+      x-ozet-en: Open a conversation
+      description: |
+        Video ya da sesli görüşme açar (**202**; hazırlık arka planda sürer, `GET /v1/oturumlar/{oturum_id}` ile `acik`
+        olana dek yoklayın). Sistem aynı anda tek görüntülü/sesli görüşme yürütür: hat doluysa **409 `canli_mesgul`**
+        (`Retry-After`). Görüntüyü tarayıcınıza **kendi sunucunuz** aktarır (WHEP; anahtar tarayıcıya inmez). `oturum`
+        kapsamı gerekir. Asgari döngü: 202 → 2 sn aralıkla `GET` (en çok `hazirlik_sn`) → tarayıcının SDP teklifini
+        `POST …/whep`'e aktar → 15 sn'de bir `nabiz` → `mesajlar` → sayfa kapanınca sunucudan `DELETE`.
+        **Metin oturumu** (`{"mod":"metin"}`) **201** döner ve görüşme hattını kullanmaz; yüz ve ses gerektirmez: ikiz
+        taslakta da açılır (rıza gerekir) ve ikizin dilinde yanıtlar.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OturumIstek'
+      responses:
+        '202':
+          description: Açılış kabul edildi; hazırlık arka planda (`durum:"hazirlaniyor"`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AcilisV1'
+        '201':
+          description: Metin oturumu açıldı
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AcilisV1'
+        '401':
+          $ref: '#/components/responses/Kimliksiz'
+        '402':
+          description: Kredi yetersiz
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - kredi_yok
+        '403':
+          description: Bu ikizde API görüşmesi kapalı
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - kanal_kapali
+          - kapsam_yok
+        '404':
+          $ref: '#/components/responses/Yok'
+        '409':
+          description: |
+            `canli_mesgul` (hat dolu; `ayrinti.yeniden_dene_sn`, `Retry-After`), `ikiz_hazir_degil` (`ayrinti.durum`,
+            `ayrinti.eksikler`), `canli_kapasite`, `ikiz_kredi_tavani`, `metin_kapali`, `canli_api_kapali` (görüşme bu
+            çalışma alanı için API'den açılamaz), `riza_ab_gerekli` (ikizin sesinin rızası, seslendirmenin Avrupa Birliği'ndeki
+            sunucumuzda yapılmasını kapsamıyor; rıza panelden güncellenir — `ayrinti.guncel_surum`). Görüntüsü dış bir hizmette
+            işlenen ikizde API görüşmesi açılmaz: 403 `kanal_kapali`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - canli_mesgul
+          - ikiz_hazir_degil
+          - canli_kapasite
+          - ikiz_kredi_tavani
+          - metin_kapali
+          - canli_api_kapali
+          - riza_ab_gerekli
+        '422':
+          $ref: '#/components/responses/Gecersiz'
+        '429':
+          description: Oran (`oran_asildi`) ya da görüşme kotası (`canli_kota`, `ayrinti.kapsam`, `Retry-After`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - oran_asildi
+          - canli_kota
+          - metin_mesgul
+        '503':
+          description: Görüşme hattı şu an kapalı (`canli_kapali`) ya da bakımda (`bakim`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - canli_kapali
+          - bakim
+          - metin_kapali
+          - anahtar_tanimsiz
+          - katalog_eksik
+    get:
+      tags:
+      - oturum
+      summary: Açık oturumları listele (eskiyen)
+      deprecated: true
+      x-kapsam: oturum
+      x-ozet-en: List open sessions (deprecated)
+      description: Eskiyen uç. Müşteri anahtarı yalnız kendi API oturumlarını görür.
+      responses:
+        '200':
+          description: Açık oturumlar
+          headers:
+            Deprecation:
+              $ref: '#/components/headers/Deprecation'
+            Link:
+              $ref: '#/components/headers/Link'
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - oturumlar
+                properties:
+                  oturumlar:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Oturum'
+        '401':
+          $ref: '#/components/responses/Kimliksiz'
+        '404':
+          $ref: '#/components/responses/Yok'
+        '503':
+          $ref: '#/components/responses/AnahtarYok'
+  /v1/ikizler/{dis_id}/oturumlar/{oturum_id}:
+    parameters:
+    - $ref: '#/components/parameters/DisId'
+    - name: oturum_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    delete:
+      tags:
+      - oturum
+      summary: Oturumu kapat (eskiyen)
+      deprecated: true
+      x-kapsam: oturum
+      x-ozet-en: Close a session (deprecated)
+      description: Eskiyen uç. Müşteri anahtarı yalnız kendi API oturumunu kapatabilir; kapalı ya da olmayan oturum 404.
+      responses:
+        '204':
+          description: Kapatıldı
+          headers:
+            Deprecation:
+              $ref: '#/components/headers/Deprecation'
+            Link:
+              $ref: '#/components/headers/Link'
+        '401':
+          $ref: '#/components/responses/Kimliksiz'
+        '404':
+          description: İstemci hatası
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - oturum_yok
+        '422':
+          description: İstemci hatası
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - oturum_id_gecersiz
+          - dogrulama_hatasi
+        '503':
+          $ref: '#/components/responses/AnahtarYok'
+  /v1/ikizler/{dis_id}/mesaj:
+    parameters:
+    - $ref: '#/components/parameters/DisId'
+    post:
+      tags:
+      - oturum
+      summary: Canlı ikize metin gönder (eskiyen)
+      deprecated: true
+      x-kapsam: oturum
+      x-ozet-en: Send text to the live twin (deprecated)
+      description: |
+        Eskiyen uç. Metni canlı görüşmedeki ikize iletir; yalnız bu ikizle süren görüşme sizin API oturumunuzsa (değilse 404
+        `oturum_yok`). Oturum başına dakikada 30 mesaj.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MesajIstek'
+      responses:
+        '200':
+          description: İletildi
+          headers:
+            Deprecation:
+              $ref: '#/components/headers/Deprecation'
+            Link:
+              $ref: '#/components/headers/Link'
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - gonderildi
+                properties:
+                  gonderildi:
+                    type: boolean
+                    const: true
+        '401':
+          $ref: '#/components/responses/Kimliksiz'
+        '403':
+          $ref: '#/components/responses/YetkiYok'
+        '404':
+          description: İstemci hatası
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - ikiz_yok
+          - oturum_yok
+        '409':
+          $ref: '#/components/responses/HazirDegil'
+        '422':
+          $ref: '#/components/responses/Gecersiz'
+        '429':
+          description: Mesaj oranı aşıldı (`Retry-After`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - oran_asildi
+        '503':
+          $ref: '#/components/responses/AnahtarYok'
+  /v1/oturumlar/{oturum_id}:
+    parameters:
+    - $ref: '#/components/parameters/OturumId'
+    get:
+      tags:
+      - oturum
+      summary: Görüşmeyi oku
+      x-kapsam: oturum
+      x-ozet-en: Get a conversation
+      description: Yalnız bu anahtarın açtığı görüşme; başkası (başka anahtar, panel, widget) 404 `oturum_yok`.
+      responses:
+        '200':
+          description: Görüşme
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OturumV1'
+        '401':
+          $ref: '#/components/responses/Kimliksiz'
+        '404':
+          $ref: '#/components/responses/OturumYok'
+        '503':
+          $ref: '#/components/responses/AnahtarYok'
+    delete:
+      tags:
+      - oturum
+      summary: Görüşmeyi kapat
+      x-kapsam: oturum
+      x-ozet-en: Close a conversation
+      description: Görüşmeyi kapatır; zaten kapalıysa da 204. Kapatılmayan görüşme bağlantı kopunca ya da boşta kalınca kapanır.
+      responses:
+        '204':
+          description: Kapatıldı
+        '401':
+          $ref: '#/components/responses/Kimliksiz'
+        '404':
+          $ref: '#/components/responses/OturumYok'
+        '503':
+          $ref: '#/components/responses/AnahtarYok'
+  /v1/oturumlar/{oturum_id}/nabiz:
+    parameters:
+    - $ref: '#/components/parameters/OturumId'
+    post:
+      tags:
+      - oturum
+      summary: Nabız
+      x-kapsam: oturum
+      x-ozet-en: Heartbeat
+      description: |
+        Görüşme sürdükçe 15 sn'de bir gönderin; 45 sn gelmezse görüşme kapanır (`kopma`). Kalan süre, boşta kalan süre ve
+        kredi bilgisini döner. `hazirlaniyor` iken 200 döner ama süreyi uzatmaz.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NabizIstek'
+      responses:
+        '200':
+          description: Nabız
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NabizV1'
+        '401':
+          $ref: '#/components/responses/Kimliksiz'
+        '404':
+          $ref: '#/components/responses/OturumYok'
+        '409':
+          $ref: '#/components/responses/OturumHazirDegil'
+        '410':
+          $ref: '#/components/responses/OturumKapandi'
+        '422':
+          $ref: '#/components/responses/Gecersiz'
+        '429':
+          $ref: '#/components/responses/OranAsildi'
+        '503':
+          $ref: '#/components/responses/AnahtarYok'
+  /v1/oturumlar/{oturum_id}/whep:
+    parameters:
+    - $ref: '#/components/parameters/OturumId'
+    post:
+      tags:
+      - oturum
+      summary: Görüntü bağlantısı (WHEP)
+      x-kapsam: oturum
+      x-ozet-en: Video connection (WHEP)
+      description: |
+        Tarayıcının SDP teklifini (`Content-Type: application/sdp`, en çok 64 KiB) sunucunuzdan aktarın; SDP cevabı döner
+        (`Location` başlığıyla). Medya tarayıcı ile medya sunucusu arasında akar. Yalnız `acik` görüşmede.
+      requestBody:
+        required: true
+        content:
+          application/sdp:
+            schema:
+              type: string
+      responses:
+        '201':
+          description: SDP cevabı (`application/sdp`)
+          headers:
+            Location:
+              description: Bağlantıyı kapatma yolu
+              schema:
+                type: string
+          content:
+            application/sdp:
+              schema:
+                type: string
+        '400':
+          description: Bağlantı teklifi geçersiz
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - sdp_gecersiz
+        '401':
+          $ref: '#/components/responses/Kimliksiz'
+        '404':
+          $ref: '#/components/responses/OturumYok'
+        '409':
+          description: Görüşme hazırlanıyor (`oturum_hazir_degil`), bağlantı kuruluyor (`whep_mesgul`) ya da metin modu
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - oturum_hazir_degil
+          - whep_mesgul
+          - mod_uygun_degil
+        '410':
+          $ref: '#/components/responses/OturumKapandi'
+        '413':
+          description: Bağlantı teklifi çok büyük
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - sdp_buyuk
+        '429':
+          $ref: '#/components/responses/OranAsildi'
+        '503':
+          description: Görüntü akışı yok (`yayin_yok`); görüşmeyi yeniden başlatın
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - yayin_yok
+          - anahtar_tanimsiz
+    delete:
+      tags:
+      - oturum
+      summary: Görüntü bağlantısını kapat
+      x-kapsam: oturum
+      x-ozet-en: Close the video connection
+      description: Görüntü bağlantısını kapatır (yoksa da 204).
+      responses:
+        '204':
+          description: Kapatıldı
+        '401':
+          $ref: '#/components/responses/Kimliksiz'
+        '404':
+          $ref: '#/components/responses/OturumYok'
+        '503':
+          $ref: '#/components/responses/AnahtarYok'
+  /v1/oturumlar/{oturum_id}/hazir:
+    parameters:
+    - $ref: '#/components/parameters/OturumId'
+    post:
+      tags:
+      - oturum
+      summary: Karşılama
+      x-kapsam: oturum
+      x-ozet-en: Greeting
+      description: Görüntü bağlantısı kurulunca çağırın; ikiz karşılama cümlesini söyler (görüşme başına bir kez).
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BosIstek'
+      responses:
+        '200':
+          description: Karşılama yapıldı mı
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - karsilama
+                properties:
+                  karsilama:
+                    type: boolean
+        '401':
+          $ref: '#/components/responses/Kimliksiz'
+        '404':
+          $ref: '#/components/responses/OturumYok'
+        '409':
+          $ref: '#/components/responses/OturumHazirDegil'
+        '410':
+          $ref: '#/components/responses/OturumKapandi'
+        '429':
+          $ref: '#/components/responses/OranAsildi'
+        '503':
+          $ref: '#/components/responses/AnahtarYok'
+  /v1/oturumlar/{oturum_id}/mesajlar:
+    parameters:
+    - $ref: '#/components/parameters/OturumId'
+    post:
+      tags:
+      - oturum
+      summary: İkize mesaj gönder
+      x-kapsam: oturum
+      x-ozet-en: Send a message to the twin
+      description: |
+        Kullanıcının sözünü (kendi konuşma tanıma sonucunuz ya da yazdığı metin) ikize iletir; ikiz konuşuyorsa susar ve
+        yanıtlar. Görüntülü/sesli görüşmede **202** `{gonderildi:true}`. Oturum başına dakikada 30 mesaj.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MesajlarIstek'
+      responses:
+        '202':
+          description: İletildi
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - gonderildi
+                properties:
+                  gonderildi:
+                    type: boolean
+                    const: true
+        '200':
+          description: |
+            Metin yanıtı. Konuşma sunucuda saklanmaz: sonraki mesajın `gecmis` alanına önce kendi sorunuzu
+            `{rol:"kullanici", metin}`, sonra `{rol:"ikiz", metin: yanit, imza}` ekleyin (en çok 6 tur, toplam 8000
+            karakter). Önden kırptığınızda ilk ikiz öğesine kırpılan son ikiz turunun imzasını `onceki` olarak koyun.
+            Geçmiş olmadan gönderilen mesaj yeni bir konuşma zinciri başlatır.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MetinYaniti'
+        '401':
+          $ref: '#/components/responses/Kimliksiz'
+        '404':
+          $ref: '#/components/responses/OturumYok'
+        '409':
+          description: Görüşme hazırlanıyor (`oturum_hazir_degil`) ya da metin modu kapalı
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - oturum_hazir_degil
+          - mod_uygun_degil
+          - metin_kapali
+        '410':
+          $ref: '#/components/responses/OturumKapandi'
+        '422':
+          description: |
+            Gövde doğrulanamadı (`dogrulama_hatasi`; metin modunda mesaj en çok 2000 karakter) ya da konuşma geçmişi
+            doğrulanamadı (`gecmis_gecersiz`, `ayrinti.sira`: hatalı öğenin 0 tabanlı sırası) — geçmişsiz yeniden gönderin
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - dogrulama_hatasi
+          - gecmis_gecersiz
+        '429':
+          description: Çok sık istek (`oran_asildi`) ya da metin hattı dolu (`metin_mesgul`; `Retry-After` sonra yeniden deneyin)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - oran_asildi
+          - metin_mesgul
+        '502':
+          description: İkiz yanıt üretemedi (`metin_hatasi`); yeniden deneyin
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - metin_hatasi
+        '503':
+          description: Servis geçici olarak kullanılamıyor (`metin_kapali` — metin modu şu an çalışamıyor)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - anahtar_tanimsiz
+          - metin_kapali
+        '504':
+          description: İkiz zamanında yanıt vermedi (`metin_zaman_asimi`); yeniden deneyin
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - metin_zaman_asimi
+  /v1/oturumlar/{oturum_id}/kes:
+    parameters:
+    - $ref: '#/components/parameters/OturumId'
+    post:
+      tags:
+      - oturum
+      summary: İkizi sustur
+      x-kapsam: oturum
+      x-ozet-en: Interrupt the twin
+      description: İkizin o anki konuşmasını keser (görüntülü/sesli görüşmede).
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BosIstek'
+      responses:
+        '204':
+          description: Kesildi
+        '401':
+          $ref: '#/components/responses/Kimliksiz'
+        '404':
+          $ref: '#/components/responses/OturumYok'
+        '409':
+          description: Görüşme hazırlanıyor ya da metin modu
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - oturum_hazir_degil
+          - mod_uygun_degil
+        '410':
+          $ref: '#/components/responses/OturumKapandi'
+        '429':
+          $ref: '#/components/responses/OranAsildi'
+        '503':
+          $ref: '#/components/responses/AnahtarYok'
+  /v1/oturumlar/{oturum_id}/soyle:
+    parameters:
+    - $ref: '#/components/parameters/OturumId'
+    post:
+      tags:
+      - oturum
+      summary: Metni aynen seslendir (hazır asistan)
+      x-kapsam: oturum
+      x-ozet-en: Speak text verbatim (ready-made assistant)
+      description: |
+        Verdiğiniz metni asistan yorumlamadan, olduğu gibi kendi sesiyle söyler (ör. ders cümlesi, okuma parçası).
+        Yalnız hazır asistan görüşmelerinde açıktır; kişi ikizlerinde 403 `yetki_yok`. `kesme: true` süren konuşmayı
+        keser, yoksa sıraya girer. Söylenenler `son-sozler`'de görünür; konuşmanın bittiğini oynatıcınızdaki ses
+        seviyesinden anlayın. Mesajlarla ortak sınır: oturum başına dakikada 30.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SoyleIstek'
+      responses:
+        '202':
+          description: İletildi
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - gonderildi
+                properties:
+                  gonderildi:
+                    type: boolean
+                    const: true
+        '401':
+          $ref: '#/components/responses/Kimliksiz'
+        '403':
+          description: Aynen seslendirme yalnız hazır asistan görüşmesinde açık (`yetki_yok`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - yetki_yok
+        '404':
+          $ref: '#/components/responses/OturumYok'
+        '409':
+          description: Görüşme hazırlanıyor ya da metin modu
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - oturum_hazir_degil
+          - mod_uygun_degil
+        '410':
+          $ref: '#/components/responses/OturumKapandi'
+        '422':
+          description: Gövde doğrulanamadı (`dogrulama_hatasi`; metin en çok 2000 karakter)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - dogrulama_hatasi
+        '429':
+          $ref: '#/components/responses/OranAsildi'
+        '503':
+          $ref: '#/components/responses/AnahtarYok'
+  /v1/oturumlar/{oturum_id}/soz-adayi:
+    parameters:
+    - $ref: '#/components/parameters/OturumId'
+    post:
+      tags:
+      - oturum
+      summary: Söz sonu ipucu (hazır cevap adayı)
+      x-kapsam: oturum
+      x-ozet-en: End-of-turn hint (ready-answer candidate)
+      description: |
+        İsteğe bağlı hızlandırma. Kullanıcının sözü bitmeden elinizdeki (ara) yazıya dökme metnini yollayın: söz bu
+        ikizin hazır cevaplarından birinin adayıysa `aday: true` ve `sessizlik_ms` döner; kendi söz sonu
+        zamanlayıcınızı o duraklamada bu süreye indirip metni her zamanki gibi `mesajlar` ile gönderebilirsiniz.
+        Bu bir ipucudur, kesin eşleşme değildir; aday olmayan sözde ve özellik kapalıyken yanıt her zaman
+        `{aday: false, sessizlik_ms: null}` olur (iki alan her zaman vardır). Görüşmenin süresini, boşta sayacını ve
+        kredisini etkilemez; metin saklanmaz. Sınır: oturum başına dakikada 60.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SozAdayiIstek'
+      responses:
+        '200':
+          description: İpucu
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SozAdayi'
+        '401':
+          $ref: '#/components/responses/Kimliksiz'
+        '404':
+          $ref: '#/components/responses/OturumYok'
+        '422':
+          description: Gövde doğrulanamadı (`dogrulama_hatasi`; metin en çok 2000 karakter)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - dogrulama_hatasi
+        '429':
+          $ref: '#/components/responses/OranAsildi'
+        '503':
+          $ref: '#/components/responses/AnahtarYok'
+  /v1/oturumlar/{oturum_id}/stt/jeton:
+    parameters:
+    - $ref: '#/components/parameters/OturumId'
+    post:
+      tags:
+      - oturum
+      summary: Canlı akış STT tek kullanımlık jetonu
+      x-kapsam: oturum
+      x-ozet-en: Live streaming STT single-use token
+      description: |
+        Açık görüntülü/sesli görüşmeler için sunucu tabanlı gerçek zamanlı konuşma tanıma (streaming STT) tek
+        kullanımlık WebSocket jetonu üretir. `dil: "auto"` çok dilli otomatik algılamayı açar; `sozluk` (en çok 200
+        terim) özel adlar ve alan terimlerini tanımaya geçirir.
+        Tarayıcı, dönen `ws_url` + `sorgu` + `token=<jeton>` adresiyle doğrudan `WS /v1/oturumlar/{oturum_id}/stt/akis`
+        ucuna bağlanıp 16 kHz PCM16 (`input_audio_chunk`, `commit: true`) gönderir; `session_started`, `partial_transcript`
+        ve `committed_transcript` olaylarını alır.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SttJetonIstek'
+      responses:
+        '200':
+          description: Tek kullanımlık akış STT jetonu
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SttJetonYaniti'
+        '401':
+          $ref: '#/components/responses/Kimliksiz'
+        '404':
+          $ref: '#/components/responses/OturumYok'
+        '409':
+          description: Görüşme hazırlanıyor (`oturum_hazir_degil`), metin modu (`mod_uygun_degil`) ya da yerel STT (`ses_stt_yerel`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - oturum_hazir_degil
+          - mod_uygun_degil
+          - ses_stt_yerel
+        '410':
+          $ref: '#/components/responses/OturumKapandi'
+        '422':
+          $ref: '#/components/responses/Gecersiz'
+        '429':
+          $ref: '#/components/responses/OranAsildi'
+        '503':
+          $ref: '#/components/responses/AnahtarYok'
+  /v1/oturumlar/{oturum_id}/son-sozler:
+    parameters:
+    - $ref: '#/components/parameters/OturumId'
+    get:
+      tags:
+      - oturum
+      summary: Son söylenenler
+      x-kapsam: oturum
+      x-ozet-en: Recent utterances
+      description: |
+        Bu görüşme açıldıktan sonra ikizin söylediği son cümleler (`yas_sn`: kaç saniye önce). Yankı bekçisi ve altyazı
+        içindir; görüşme metni sunucuda saklanmaz.
+      responses:
+        '200':
+          description: Son sözler
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - sozler
+                properties:
+                  sozler:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        yas_sn:
+                          type: number
+                        metin:
+                          type: string
+        '401':
+          $ref: '#/components/responses/Kimliksiz'
+        '404':
+          $ref: '#/components/responses/OturumYok'
+        '409':
+          description: Görüşme hazırlanıyor ya da metin modu
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - oturum_hazir_degil
+          - mod_uygun_degil
+        '410':
+          $ref: '#/components/responses/OturumKapandi'
+        '429':
+          $ref: '#/components/responses/OranAsildi'
+        '503':
+          $ref: '#/components/responses/AnahtarYok'
+  /v1/kullanim:
+    get:
+      tags:
+      - kullanim
+      summary: Kullanım
+      x-kapsam: kullanim:oku
+      x-ozet-en: Usage
+      description: |
+        Kapanmış görüşmelerin sayısı, ücretli süresi ve kredisi; ikiz, anahtar (ya da widget) ve mod kırılımıyla. Günler
+        Türkiye saatiyle; `bitis` dahil, en çok 366 gün. Varsayılan: içinde bulunulan ay, `kanal=api`. Süren görüşmeler
+        sayılmaz; tarih görüşmenin kapandığı andır.
+      parameters:
+      - name: baslangic
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+      - name: bitis
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+      - name: kanal
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - api
+          - widget
+          - hepsi
+          default: api
+      - name: ikiz_id
+        in: query
+        required: false
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Kullanım
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KullanimV1'
+        '401':
+          $ref: '#/components/responses/Kimliksiz'
+        '422':
+          description: Aralık ya da tarih geçersiz (1–366 gün, `YYYY-MM-DD`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - aralik_gecersiz
+          - dogrulama_hatasi
+        '503':
+          $ref: '#/components/responses/AnahtarYok'
+  /v1/ikizler/{dis_id}/seslendir:
+    parameters:
+    - $ref: '#/components/parameters/DisId'
+    post:
+      tags:
+      - medya
+      summary: İkizin sesiyle metni seslendir
+      x-kapsam: ses:uret
+      x-ozet-en: Speak text in the twin's voice
+      description: |
+        Metni ikizin kendi (klonlanmış) sesiyle seslendirir; yanıt ses dosyasıdır (`mp3` varsayılan ya da `wav`). Yalnız
+        sunucunuzdan çağırın. **Koşullar (hepsi):** ikizin sahibi panelde ikiz ayarlarından "API ile seslendirme"yi açmış
+        olmalı (kapalıysa **403 `seslendirme_kapali`**); ikizin sesi etkin ve rızası **kişinin kendisi** tarafından verilmiş,
+        kullanılabilir olmalı (başkası adına verilmiş rıza **403 `riza_kapsami_yetersiz`**); anahtarda `ses:uret` kapsamı
+        (`'*'` yetmez).
+
+        Seslendirme her ortamda açık değildir: kapalı ortamda **503 `seslendirme_kapali_ortam`**.
+
+        **Metin:** Unicode NFC'ye çevrilir; boş olamaz, en çok 1500 karakter (sunucu ayarı; aşımda **422 `metin_uzun`**,
+        `ayrinti.en_cok`). Metin cümle sonlarında (`.` `!` `?` `;` `:` + boşluk) ve virgüllerde (`,` + boşluk) parçalara
+        bölünür: her parça en çok **160** karakter olabilir (aşımda **422 `metin_parca_uzun`**, `ayrinti: {en_cok, sira,
+        karakter}`; `sira` 1'den başlar — uzun cümleyi nokta ya da virgülle bölün). Metinde en çok **40 rakam** olabilir
+        (sayılar okunurken uzar; aşımda **422 `metin_sayi_fazla`**, `ayrinti: {en_cok, rakam}`). Türkçede sayılar ve
+        kısaltmalar okunuşa açılır ("Dr." → "Doktor": bu nokta cümle sonu sayılmaz; "MEB" uzar): okunuşta bir parça 200
+        karakteri aşarsa yine **422 `metin_parca_uzun`** (`ayrinti.okunus: true`, `en_cok: 200`). Okunuşa çevrilemeyen
+        metin **422 `metin_normalize`**. `dil` verilmezse ikizin dili.
+
+        **Filigran:** her ses duyulmayan bir filigran taşır (`X-Ikiz-Filigran: 1`); filigran doğrulanamazsa ses VERİLMEZ
+        (**502 `filigran_ulasilmaz`**). `X-Ikiz-Yapay-Zeka: 1` sesin yapay zekâ ile üretildiğini bildirir.
+
+        **Sıra ve süre:** seslendirme canlı görüşmelerden sonra gelir; sunucuda aynı anda tek seslendirme yapılır (başka
+        biri sürüyorsa **429 `ses_mesgul`** + `Retry-After`; bekleyip yeniden deneyin). `toplu: true` gece/toplu üretim
+        içindir: canlı görüşme sürerken **503 `ses_mesgul`** + `Retry-After` döner. Uzun metin meşgul sunucuda 60 sn'yi
+        aşabilir; istemci zaman aşımını en az 180 sn yapın. Ses sunucusu zamanında yanıt vermezse **503 `ses_mesgul`** +
+        `Retry-After: 120` döner ve o süre boyunca yeni seslendirmeler **429 `ses_mesgul`** + `Retry-After` (kalan süre)
+        alır — `Retry-After`'a uyun. Çalışma alanı ve anahtar başına saatte 200 seslendirme (aşımda **429 `oran_asildi`**
+        + `Retry-After`). `mp3` geçici olarak üretilemiyorsa **503 `bicim_desteklenmiyor`**: `bicim: "wav"` ile yeniden
+        deneyin.
+
+        Ses üretilirken izin kapanır, rıza geri alınır ya da ikizin sesi değişirse ses VERİLMEZ (ilgili 403/404).
+        Ses saklanmaz; her çağrı metin OLMADAN kayda geçer.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SeslendirIstek'
+      responses:
+        '200':
+          description: Ses dosyası (filigranlı)
+          headers:
+            X-Ikiz-Filigran:
+              description: Her zaman `1` (filigransız ses verilmez).
+              schema:
+                type: string
+                const: '1'
+            X-Ikiz-Yapay-Zeka:
+              description: Makine-okunur "yapay zekâ ile üretildi" işareti; her zaman `1`.
+              schema:
+                type: string
+                const: '1'
+            X-Ikiz-Sure-Ms:
+              description: Sesin süresi (ms).
+              schema:
+                type: integer
+            X-Ikiz-Ses-Saglayici:
+              description: 'Sesi üreten: `yerel` (kendi sunucumuz).'
+              schema:
+                type: string
+                const: yerel
+          content:
+            audio/mpeg:
+              schema:
+                type: string
+                format: binary
+            audio/wav:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Kimliksiz'
+        '403':
+          description: İkizde API seslendirme kapalı, ses kullanılabilir bir rızaya bağlı değil ya da rıza başkası adına
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - seslendirme_kapali
+          - riza_yok
+          - riza_kapsami_yetersiz
+        '404':
+          description: İkiz bu çalışma alanında yok ya da ikizin sesi yok
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - ikiz_yok
+          - ses_yok
+        '409':
+          description: Sesin rızası güncellenmeli (ikizin sahibi panelden günceller)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - riza_ab_gerekli
+        '422':
+          description: |
+            Gövde geçersiz; metin boş, çok uzun, bir cümlesi çok uzun (`metin_parca_uzun`: `ayrinti.sira` 1'den başlar),
+            çok rakam içeriyor (`metin_sayi_fazla`) ya da okunuşa çevrilemiyor (`metin_normalize`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - dogrulama_hatasi
+          - metin_bos
+          - metin_uzun
+          - metin_parca_uzun
+          - metin_sayi_fazla
+          - metin_normalize
+        '429':
+          description: Başka bir seslendirme sürüyor, ses sunucusu bekleniyor ya da saatlik sınır doldu (`Retry-After`'a uyun)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - ses_mesgul
+          - oran_asildi
+        '502':
+          description: Ses sunucusuna ulaşılamadı ya da filigran doğrulanamadı (ses verilmedi)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - tts_ulasilmaz
+          - filigran_ulasilmaz
+        '503':
+          description: |
+            Seslendirme bu ortamda kapalı, servis geçici olarak kullanılamıyor, ses sunucusu meşgul (`Retry-After`) ya da
+            mp3 üretilemiyor
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - seslendirme_kapali_ortam
+          - anahtar_tanimsiz
+          - servis_yapilandirilmadi
+          - ses_mesgul
+          - bicim_desteklenmiyor
+          - tts_hatasi
+  /v1/ikizler/{dis_id}/karsilama-klibi:
+    parameters:
+    - $ref: '#/components/parameters/DisId'
+    get:
+      tags:
+      - medya
+      summary: Karşılama klibi
+      x-kapsam: medya:oku
+      x-ozet-en: Greeting clip
+      parameters:
+      - $ref: '#/components/parameters/KlipEtiket'
+      - $ref: '#/components/parameters/KlipDil'
+      description: |
+        İkizin hazır karşılama klibinin bilgisi: söylenen metin (`metin`), `etiket`, dil, `guncel`, video (`url`, `mime`,
+        `bayt`, `sure_sn`, `sha256`) ve varsa portre. Bir ikizin varsayılan karşılama klibinin yanında derse özel klipleri
+        olabilir (her etiket ve dil için bir klip): `?etiket=ders-01&dil=en` o klibi verir; parametresiz çağrı varsayılan
+        klibi verir. `guncel`: varsayılan klipte klip ikizin ŞU ANKİ karşılama metnini mi söylüyor (değiştiyse `false` —
+        klip yenilenene dek kendi karşılamanızı `seslendir` ile üretebilirsiniz); derse özel klipte `null` (metni siz
+        belirlersiniz; `metin` ile karşılaştırın). `url`'ler aynı anahtarla çağrılır (parametreli istekte video `url`'si
+        klibi seçen `etiket`/`dil` parametrelerini taşır). Klip sesli bir MP4'tür, yapay zekâ ile üretilmiştir
+        (`yapay_zeka_uretimi: true`). Yalnız rızası **kişinin kendisi** tarafından verilmiş ikizlerde (ses ve görüntü
+        kapsamıyla); klip yoksa — ya da ikizin sesi klipten sonra değiştiyse — **404 `klip_yok`**. Rıza, sesin işlendiği
+        yeri anmıyorsa **409 `riza_ab_gerekli`** (ikizin sahibi rızayı panelden günceller).
+      responses:
+        '200':
+          description: Klip bilgisi
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KarsilamaKlibi'
+        '401':
+          $ref: '#/components/responses/Kimliksiz'
+        '403':
+          description: İkizin rızası kullanılabilir değil ya da bu medyanın API ile verilmesini kapsamıyor
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - riza_yok
+          - riza_kapsami_yetersiz
+        '404':
+          description: İkiz bu çalışma alanında yok ya da karşılama klibi yok
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - ikiz_yok
+          - klip_yok
+        '409':
+          description: İkizin rızası güncellenmeli (ikizin sahibi panelden günceller)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - riza_ab_gerekli
+        '503':
+          $ref: '#/components/responses/AnahtarYok'
+  /v1/ikizler/{dis_id}/karsilama-klibi/video:
+    parameters:
+    - $ref: '#/components/parameters/DisId'
+    get:
+      tags:
+      - medya
+      summary: Karşılama klibinin videosu
+      x-kapsam: medya:oku
+      x-ozet-en: Greeting clip video
+      parameters:
+      - $ref: '#/components/parameters/KlipEtiket'
+      - $ref: '#/components/parameters/KlipDil'
+      description: |
+        Klibin sesli MP4'ü; klip `karsilama-klibi` ile aynı `etiket`/`dil` parametreleri ve kuralıyla seçilir. `ETag`
+        klibin sha256'sıdır (önbelleğiniz için); `X-Ikiz-Yapay-Zeka: 1`. Kapılar `karsilama-klibi` ile aynı (409
+        `riza_ab_gerekli` dahil).
+      responses:
+        '200':
+          description: MP4 (sesli)
+          headers:
+            ETag:
+              description: Klibin sha256'sı (tırnaklı).
+              schema:
+                type: string
+            X-Ikiz-Yapay-Zeka:
+              description: Makine-okunur "yapay zekâ ile üretildi" işareti; her zaman `1`.
+              schema:
+                type: string
+                const: '1'
+          content:
+            video/mp4:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Kimliksiz'
+        '403':
+          description: İkizin rızası kullanılabilir değil ya da bu medyanın API ile verilmesini kapsamıyor
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - riza_yok
+          - riza_kapsami_yetersiz
+        '404':
+          description: İkiz bu çalışma alanında yok ya da karşılama klibi yok
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - ikiz_yok
+          - klip_yok
+        '409':
+          description: İkizin rızası güncellenmeli (ikizin sahibi panelden günceller)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - riza_ab_gerekli
+        '502':
+          description: Dosya deposuna ulaşılamadı
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - depo_ulasilmaz
+        '503':
+          description: Servis geçici olarak kullanılamıyor
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - anahtar_tanimsiz
+          - servis_yapilandirilmadi
+  /v1/ikizler/{dis_id}/portre:
+    parameters:
+    - $ref: '#/components/parameters/DisId'
+    get:
+      tags:
+      - medya
+      summary: Portre
+      x-kapsam: medya:oku
+      x-ozet-en: Portrait
+      description: |
+        İkizin karşılama kliplerine eşlik eden portresi (PNG ya da JPEG; ikiz başına tek — bütün klipler için aynı, `etiket`
+        / `dil` parametresi yok). Yalnız rızası kişinin kendisi tarafından ses ve görüntü kapsamıyla verilmiş ikizlerde.
+        Portre, görüntü üretimi bittiğinde kendiliğinden kaydedilir (üretimde kullanılan görüntüden; içerik türü PNG ya da
+        JPEG olabilir — `Content-Type`'a bakın). Kaydedilmiş portre yoksa **404 `portre_yok`**: üretim henüz bitmemiştir ya
+        da videodan üretilmiş ikizin portresi çıkarılamamıştır (bu durumda kendi görselinizi kullanın).
+      responses:
+        '200':
+          description: Görsel
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Kimliksiz'
+        '403':
+          description: İkizin rızası kullanılabilir değil ya da bu medyanın API ile verilmesini kapsamıyor
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - riza_yok
+          - riza_kapsami_yetersiz
+        '404':
+          description: İkiz bu çalışma alanında yok ya da portresi yok
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - ikiz_yok
+          - portre_yok
+        '502':
+          description: Dosya deposuna ulaşılamadı
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - depo_ulasilmaz
+        '503':
+          description: Servis geçici olarak kullanılamıyor
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - anahtar_tanimsiz
+          - servis_yapilandirilmadi
+  /v1/ikizler/{dis_id}/dinleme-donguleri:
+    parameters:
+    - $ref: '#/components/parameters/DisId'
+    get:
+      tags:
+      - medya
+      summary: Dinleme döngüleri
+      x-kapsam: medya:oku
+      x-ozet-en: Listening loops
+      description: |
+        İkiz DİNLERKEN oynatılacak sessiz, sarılabilir videoların listesi (tam portre; doğrudan `loop` ile oynatılır).
+        Döngüler ikizin görüntüsü üretildikten sonra kendiliğinden üretilir; henüz yoksa **404 `dongu_yok`**. Her öğenin
+        `video.url`'i aynı anahtarla çağrılır; `sha256` videonun `ETag`'idir (önbelleğiniz için). Yalnız rızası kişinin
+        kendisi tarafından ses ve görüntü kapsamıyla verilmiş ikizlerde.
+      responses:
+        '200':
+          description: Döngü listesi
+          headers:
+            X-Ikiz-Yapay-Zeka:
+              description: Makine-okunur "yapay zekâ ile üretildi" işareti; her zaman `1`.
+              schema:
+                type: string
+                const: '1'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DinlemeDonguleri'
+        '401':
+          $ref: '#/components/responses/Kimliksiz'
+        '403':
+          description: İkizin rızası kullanılabilir değil ya da bu medyanın API ile verilmesini kapsamıyor
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - riza_yok
+          - riza_kapsami_yetersiz
+        '404':
+          description: İkiz bu çalışma alanında yok ya da dinleme döngüsü (henüz) yok
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - ikiz_yok
+          - dongu_yok
+        '503':
+          description: Dinleme döngüsü şu an verilemiyor; `Retry-After` kadar bekleyip yeniden deneyin
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - dongu_ulasilamadi
+          - anahtar_tanimsiz
+          - servis_yapilandirilmadi
+  /v1/ikizler/{dis_id}/dinleme-donguleri/{ad}/video:
+    parameters:
+    - $ref: '#/components/parameters/DisId'
+    - name: ad
+      in: path
+      required: true
+      description: Döngünün adı (listedeki `ad`).
+      schema:
+        type: string
+        pattern: ^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$
+    get:
+      tags:
+      - medya
+      summary: Dinleme döngüsünün videosu
+      x-kapsam: medya:oku
+      x-ozet-en: Listening loop video
+      description: |
+        Döngünün sessiz MP4'ü (H.264, 25 fps, tam portre); son kareden ilk kareye sarılacak biçimde kesilmiştir, `loop`
+        ile doğrudan oynatılır. `ETag` videonun sha256'sıdır; `X-Ikiz-Yapay-Zeka: 1`. Kapılar listeyle aynı.
+      responses:
+        '200':
+          description: MP4 (sessiz)
+          headers:
+            ETag:
+              description: Videonun sha256'sı (tırnaklı).
+              schema:
+                type: string
+            X-Ikiz-Yapay-Zeka:
+              description: Makine-okunur "yapay zekâ ile üretildi" işareti; her zaman `1`.
+              schema:
+                type: string
+                const: '1'
+          content:
+            video/mp4:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Kimliksiz'
+        '403':
+          description: İkizin rızası kullanılabilir değil ya da bu medyanın API ile verilmesini kapsamıyor
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - riza_yok
+          - riza_kapsami_yetersiz
+        '404':
+          description: İkiz bu çalışma alanında yok ya da dinleme döngüsü (henüz) yok
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - ikiz_yok
+          - dongu_yok
+        '503':
+          description: Dinleme döngüsü şu an verilemiyor; `Retry-After` kadar bekleyip yeniden deneyin
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - dongu_ulasilamadi
+          - anahtar_tanimsiz
+          - servis_yapilandirilmadi
+  /v1/riza-metni:
+    get:
+      tags:
+      - uretim
+      summary: Rıza metni
+      x-kapsam: ikiz:oku
+      x-ozet-en: Consent text
+      description: |
+        Ses ve görüntü işleme rızasının genel metni: `{surum, baslik{tr,en}, maddeler{tr,en}}`. Kendi onay ekranınıza
+        gömebilirsiniz; `POST …/riza` ile ilettiğiniz kabul, ekranınızın bu metnin kapsamını (ses ve görüntü işleme,
+        saklama, işleme yerleri, hizmet sağlayıcı sınıfları) içerdiğinin beyanıdır. Anahtarda açık `ikiz:oku` gerekir.
+      responses:
+        '200':
+          description: Rıza metni
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RizaMetni'
+        '401':
+          $ref: '#/components/responses/Kimliksiz'
+        '503':
+          $ref: '#/components/responses/AnahtarYok'
+  /v1/ikizler/{dis_id}/riza:
+    parameters:
+    - $ref: '#/components/parameters/DisId'
+    post:
+      tags:
+      - uretim
+      summary: Rıza beyanı (kişinin kendi kabulü)
+      x-kapsam: ikiz:yaz
+      x-ozet-en: Record consent (the person's own acceptance)
+      description: |
+        İkizi üretilecek kişinin, sisteminizde gösterdiğiniz tek seferlik onay ekranındaki kabulünü iletir; rıza hemen
+        kullanılabilir olur (yanıtta `kullanilabilir: true`). Yalnız kişinin KENDİSİ için (`iliski: kendisi`); başkası
+        adına rıza panelden, belgeyle verilir.
+        `metin_surumu` sizin onay metninizin kendi sürümüdür; `kabul_zamani` kişinin onayladığı andır (saat dilimli; gelecekte
+        olamaz — 5 dk tolerans, **422 `kabul_zamani_gecersiz`**). `kabul_eden_ref` sisteminizdeki kullanıcı kimliğidir (iz
+        için; e-posta yazmayın). `onay: true` değilse **422 `onay_gerekli`**.
+
+        **Platform incelemesi:** platform yöneticisi bütün rıza beyanlarını incelemeye aldıysa rıza kaydedilir ama yanıtta
+        `kullanilabilir: false` döner ve API ile seslendirme izni açılmaz. Bu durumda ses kaydı ve yüz dosyası yüklenebilir;
+        üretim (`POST …/uret`) yönetici onayına dek **403 `riza_onay_bekliyor`** verir. `kullanilabilir` alanını denetleyin.
+
+        **Tekrar:** ikizde aynı anahtarın açtığı etkin rıza varsa **200** ve ilk beyanın gövdesi döner (gövde
+        karşılaştırılmaz); başka yoldan (panel, başka anahtar) açılmış etkin rıza varsa **409 `riza_var`**. Çalışma alanı
+        başına saatte 10 yeni rıza (**429 `oran_asildi`**; tekrarlar, reddedilen ve kaydı yazılamayan istekler sayılmaz).
+
+        **API ile seslendirme izni:** kapsamı hem `ses` hem `goruntu` olan YENİ rıza (201), ikizin API ile seslendirme
+        iznini de açar (`GET /v1/ikizler/{dis_id}` → `izinler.api_seslendirme: true`); yalnız ses ya da yalnız görüntü
+        kapsamında izin açılmaz. Tekrar (200) izne dokunmaz: çalışma alanının sahibi izni panelden kapattıysa kapalı kalır.
+        Rıza iptali izni kapatır; iptalden sonra iletilen yeni rıza yeniden açar. Yanıt gövdesi izni taşımaz.
+
+        Önce ikiz oluşturulmalıdır (`PUT /v1/ikizler/{dis_id}`; yoksa 404). Rıza iptali bu API'de yoktur: rızayı çalışma
+        alanının sahibi panelden iptal eder (ses ve görüntü de silinir). Anahtarda açık `ikiz:yaz` gerekir (`'*'` yetmez).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RizaIstek'
+      responses:
+        '200':
+          description: Bu anahtarın etkin beyanı zaten var (ilk beyanın gövdesi döner)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RizaBeyani'
+        '201':
+          description: Rıza kaydedildi
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RizaBeyani'
+        '401':
+          $ref: '#/components/responses/Kimliksiz'
+        '404':
+          $ref: '#/components/responses/Yok'
+        '409':
+          description: İkizin başka yoldan verilmiş etkin bir rızası var; ikiz hazır asistan ya da siliniyor
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - riza_var
+          - asistan_kilitli
+          - ikiz_siliniyor
+        '422':
+          description: Gövde geçersiz; `onay` true değil ya da `kabul_zamani` gelecekte / geçersiz
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - dogrulama_hatasi
+          - onay_gerekli
+          - kabul_zamani_gecersiz
+        '429':
+          $ref: '#/components/responses/OranAsildi'
+        '503':
+          $ref: '#/components/responses/AnahtarYok'
+  /v1/okuma-metni:
+    get:
+      tags:
+      - uretim
+      summary: Ses kaydı okuma metni
+      x-kapsam: ikiz:oku
+      x-ozet-en: Reading text for the voice recording
+      parameters:
+      - name: dil
+        in: query
+        required: false
+        description: Okuma metninin dili (`tr` varsayılan).
+        schema:
+          type: string
+          enum:
+          - tr
+          - en
+          default: tr
+      description: |
+        Ses kaydında kişinin okuyabileceği dört paragraflık metin: `{dil, paragraflar, referans_metin}`. `referans_metin`
+        resmi 1. paragraftır: metin eşlemeli kayıtta `POST …/ses`'e AYNEN gönderilir. Anahtarda açık `ikiz:oku` gerekir.
+      responses:
+        '200':
+          description: Okuma metni
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkumaMetni'
+        '401':
+          $ref: '#/components/responses/Kimliksiz'
+        '422':
+          $ref: '#/components/responses/Gecersiz'
+        '503':
+          $ref: '#/components/responses/AnahtarYok'
+  /v1/ikizler/{dis_id}/ses:
+    parameters:
+    - $ref: '#/components/parameters/DisId'
+    post:
+      tags:
+      - uretim
+      summary: Ses kaydı yükle (ses klonu)
+      x-kapsam: ikiz:yaz
+      x-ozet-en: Upload a voice recording (voice clone)
+      description: |
+        Kişinin ses kaydından ikizin sesini üretir (eşzamanlı; genellikle 20–60 sn, en çok ~4 dk — istemci zaman aşımını en
+        az 300 sn yapın). Gövde `multipart/form-data`, `Content-Length` zorunlu: `referans` = ses dosyası (30–120 sn; en çok
+        25 MB).
+
+        **Biçimler (0.46.0):** WAV (PCM 8/16/24/32 bit, float, µ-law, A-law), MP3, M4A (AAC), AAC (ADTS), OGG (Opus ya da
+        Vorbis), WebM (Opus), FLAC. Tür dosyanın İÇERİĞİNDEN tanınır; dosya adı, uzantı ve parça `Content-Type`'ı dikkate
+        alınmaz. Tanınmayan, bozuk ya da listede olmayan kodekli dosya (ör. ALAC, WAV içinde MP3/ADPCM, yalnız video)
+        **400 `referans_bicimi`**. PCM WAV olduğu gibi saklanır; öteki biçimler sunucuda 16 bit mono WAV'a çözülür (48 kHz
+        üstü 48 kHz'e iner) ve öyle saklanır. Kapak resmi ya da video akışı taşıyan dosya kabul edilir; yalnız sesi
+        çözülür. Sonunda artık bayt (dolgu, etiket) olan dosya kabul edilir; ORTASI bozuk dosya (ses kaybı olurdu)
+        **400 `referans_bicimi`**.
+
+        **Süre:** çözülmüş ses 30–120 sn olmalı; daha uzun kayıt KIRPILMAZ, **400 `referans_suresi`** döner (yalnız
+        sıkıştırılmış biçimlerde kodlayıcı dolgusu kadar taşma — en çok 0,5 sn — 120 sn'ye yuvarlanır). Kayıpsız kaynak
+        (WAV/FLAC) önerilir: ses benzerliği kaynağın kalitesine bağlıdır.
+
+        **Önerilen kip:** `referans_metin` ve `kesit_sn` GÖNDERMEYİN — kaydın ilk 30 sn'si metin eşlemesi olmadan alınır
+        (kişi serbest metin okuyabilir). **Metin eşlemeli kip:** `referans_metin` = `GET /v1/okuma-metni`'ndeki
+        `referans_metin` (aynen) ve `kesit_sn` = o paragrafın kayıtta bittiği saniye (5–30); kayıt metinle uyuşmazsa **422
+        `referans_uyumsuz`**. `temizle` (`true`|`false`) gürültü temizliğini açıkça seçer.
+
+        **Koşullar:** ikizin kullanılabilir rızası olmalı ve kapsamı `ses` içermeli (**403 `riza_yok`**). Çalışma alanı başına
+        saatte 10 kayıt denemesi (reddedilenler de sayılır; **429 `oran_asildi`**); anahtar başına aynı anda 2 yükleme (**429
+        `yukleme_suruyor`**, `Retry-After: 10`; sunucunun ses çözücüsü meşgulse de aynı yanıt — dosya incelenmemiştir,
+        aynı dosyayı yeniden gönderin). Yeni ses kendi kendine sınanır; sınama geçmezse **422
+        `ses_sinamasi_basarisiz`** ve ikizin mevcut sesi değişmez.
+
+        🔴 **Yeniden kayıt:** aynı uç. Yeni ses eskisinin yerine geçer ve ikizin eski sesle üretilmiş karşılama/ders
+        kliplerini SİLER — göndermeden önce kullanıcıyı uyarın. Ham kayıt şifreli saklanır.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/SesKaydiIstek'
+      responses:
+        '201':
+          description: Ses üretildi ve ikize bağlandı
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SesKaydi'
+        '400':
+          description: Kayıt desteklenen biçimde değil ya da çözülemedi, süresi 30–120 sn dışında, `kesit_sn` (5–30) ya da
+            `temizle` geçersiz
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - referans_bicimi
+          - referans_suresi
+          - kesit_gecersiz
+          - temizle_gecersiz
+        '401':
+          $ref: '#/components/responses/Kimliksiz'
+        '403':
+          description: İkizin kullanılabilir rızası yok ya da rızanın kapsamında ses yok
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - riza_yok
+        '404':
+          $ref: '#/components/responses/Yok'
+        '409':
+          description: Rıza güncellenmeli (panelden); ikiz hazır asistan ya da siliniyor; rıza bu arada iptal edildi
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - riza_guncel_degil
+          - asistan_kilitli
+          - ikiz_siliniyor
+          - riza_yok
+        '411':
+          description: '`Content-Length` başlığı zorunlu'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - uzunluk_gerekli
+        '413':
+          description: Kayıt 25 MB'ı aşıyor
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - referans_buyuk
+        '422':
+          description: |
+            Form geçersiz; `referans_metin` resmi paragraf değil; kayıt metinle uyuşmuyor (`referans_uyumsuz`:
+            `ayrinti.kapsam`, `ayrinti.fazla`); yeni sesin sınaması geçmedi (`ses_sinamasi_basarisiz`: `ayrinti.benzerlik`,
+            `ayrinti.sure_sn`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - dogrulama_hatasi
+          - referans_metin_gecersiz
+          - referans_uyumsuz
+          - ses_sinamasi_basarisiz
+        '429':
+          description: Saatlik kayıt sınırı doldu ya da bu anahtarla iki yükleme sürüyor (`Retry-After`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - oran_asildi
+          - yukleme_suruyor
+        '499':
+          description: İstemci bağlantıyı kapattı; yeni ses bağlanmadı (mevcut ses değişmedi)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - istemci_kopti
+        '502':
+          description: Ses servisine ulaşılamadı
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - tts_ulasilmaz
+          - stt_ulasilmaz
+        '503':
+          description: Servis geçici olarak kullanılamıyor ya da ses servisi kaydı işleyemedi
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - anahtar_tanimsiz
+          - servis_yapilandirilmadi
+          - tts_hatasi
+          - stt_hatasi
+  /v1/ikizler/{dis_id}/varliklar:
+    parameters:
+    - $ref: '#/components/parameters/DisId'
+    post:
+      tags:
+      - uretim
+      summary: Yüz dosyası yükle (tek istek)
+      x-kapsam: ikiz:yaz
+      x-ozet-en: Upload a face file (single request)
+      parameters:
+      - $ref: '#/components/parameters/DosyaAdi'
+      description: |
+        İkizin görüntüsünün üretileceği yüz dosyası. Gövde HAM dosyadır (multipart değil), `Content-Length` zorunlu; dosya adı
+        `X-Dosya-Adi` başlığında (yüzde kodlu UTF-8, en çok 120 karakter). JPEG ya da PNG (fotoğraf) ya da MP4 (video); tür
+        dosya içeriğinden okunur (`Content-Type`'a bakılmaz). **Tek istekte en çok 100 MiB**; daha büyük dosya (500 MB'a
+        kadar) parçalı yüklenir (`…/varliklar/parcali`). Sınırı aşan istek **413 `dosya_buyuk`** alır; çok büyük gövdede
+        413 yanıtı JSON hata gövdesi OLMADAN gelebilir ya da bağlantı kesilebilir — `hata.kod` okunamayan 413'ü de kalıcı
+        hata sayın ve parçalı yüklemeye geçin.
+
+        **Koşullar:** ikizin kullanılabilir rızası olmalı ve kapsamı `goruntu` içermeli (**403 `riza_yok`**). Çalışma alanı
+        başına saatte 30 yükleme (**429 `oran_asildi`**); anahtar başına aynı anda 2 yükleme (**429 `yukleme_suruyor`**).
+        🔴 Kota ÇALIŞMA ALANI başınadır: silinmemiş en çok 50 yüz dosyası ve toplam 2 GB (**409 `kota_asildi`**) — üretimi
+        biten dosyayı `DELETE …/varliklar/{varlik_id}` ile silin.
+
+        Öneri: dikey kadraj, yüz ortada, iyi ışık; video 3–10 sn (uzunu ilk 10 sn'ye kırpılır), konuşmasız.
+      requestBody:
+        required: true
+        content:
+          image/jpeg:
+            schema:
+              type: string
+              format: binary
+          image/png:
+            schema:
+              type: string
+              format: binary
+          video/mp4:
+            schema:
+              type: string
+              format: binary
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '201':
+          description: Dosya kaydedildi
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Varlik'
+        '401':
+          $ref: '#/components/responses/Kimliksiz'
+        '403':
+          description: İkizin kullanılabilir rızası yok ya da rızanın kapsamında görüntü yok
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - riza_yok
+        '404':
+          $ref: '#/components/responses/Yok'
+        '409':
+          description: Çalışma alanının yüz dosyası kotası dolu; ikiz hazır asistan ya da siliniyor; rıza bu arada iptal edildi
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - kota_asildi
+          - asistan_kilitli
+          - ikiz_siliniyor
+          - riza_yok
+        '411':
+          description: '`Content-Length` başlığı zorunlu'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - uzunluk_gerekli
+        '413':
+          description: Dosya tek istek için çok büyük (100 MiB); çok büyük gövdede yanıt JSON hata gövdesi taşımayabilir
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - dosya_buyuk
+        '415':
+          description: Dosya boş ya da JPEG, PNG, MP4 değil
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - dosya_bicimi
+        '429':
+          description: Saatlik yükleme sınırı doldu ya da bu anahtarla iki yükleme sürüyor (`Retry-After`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - oran_asildi
+          - yukleme_suruyor
+        '502':
+          description: Dosya deposuna ulaşılamadı
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - depo_ulasilmaz
+        '503':
+          description: Servis geçici olarak kullanılamıyor
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - anahtar_tanimsiz
+          - servis_yapilandirilmadi
+    get:
+      tags:
+      - uretim
+      summary: Yüz dosyalarını listele
+      x-kapsam: ikiz:oku
+      x-ozet-en: List face files
+      description: |
+        İkizin silinmemiş yüz dosyaları: `{varliklar: […]}` (dosyanın kendisi bu API'den indirilmez). Anahtarda açık
+        `ikiz:oku` gerekir.
+      responses:
+        '200':
+          description: Liste
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VarlikListesi'
+        '401':
+          $ref: '#/components/responses/Kimliksiz'
+        '404':
+          $ref: '#/components/responses/Yok'
+        '503':
+          $ref: '#/components/responses/AnahtarYok'
+  /v1/ikizler/{dis_id}/varliklar/parcali:
+    parameters:
+    - $ref: '#/components/parameters/DisId'
+    post:
+      tags:
+      - uretim
+      summary: Parçalı yüz dosyası yüklemesi başlat
+      x-kapsam: ikiz:yaz
+      x-ozet-en: Start a chunked face file upload
+      description: |
+        Büyük dosya (ör. telefon videosu; en çok 500 MB) için: başlat → parçaları sırayla `PUT` edin → `bitir`. Yanıt
+        `{yukleme_id, parca_bayt, boyut}`: her parça en çok `parca_bayt` (8 MiB). Rıza (kapsamda `goruntu`), boyut, saatlik
+        oran ve alan kotası BURADA denetlenir (kodlar tek istekli yüklemeyle aynı). Yükleme ikize bağlıdır: çalışma
+        alanının başka bir anahtarı sürdürebilir; yarım kalan yükleme bir süre sonra kendiliğinden silinir.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ParcaliBaslat'
+      responses:
+        '201':
+          description: Yükleme açıldı
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ParcaliYukleme'
+        '401':
+          $ref: '#/components/responses/Kimliksiz'
+        '403':
+          description: İkizin kullanılabilir rızası yok ya da rızanın kapsamında görüntü yok
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - riza_yok
+        '404':
+          $ref: '#/components/responses/Yok'
+        '409':
+          description: Çalışma alanının yüz dosyası kotası dolu; ikiz hazır asistan ya da siliniyor
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - kota_asildi
+          - asistan_kilitli
+          - ikiz_siliniyor
+        '413':
+          description: '`boyut` 500 MB''ı aşıyor'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - dosya_buyuk
+        '422':
+          $ref: '#/components/responses/Gecersiz'
+        '429':
+          $ref: '#/components/responses/OranAsildi'
+        '502':
+          description: Dosya deposuna ulaşılamadı
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - depo_ulasilmaz
+        '503':
+          description: Servis geçici olarak kullanılamıyor
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - anahtar_tanimsiz
+          - servis_yapilandirilmadi
+  /v1/ikizler/{dis_id}/varliklar/parcali/{yukleme_id}:
+    parameters:
+    - $ref: '#/components/parameters/DisId'
+    - $ref: '#/components/parameters/YuklemeId'
+    put:
+      tags:
+      - uretim
+      summary: Parça gönder
+      x-kapsam: ikiz:yaz
+      x-ozet-en: Send a chunk
+      parameters:
+      - name: X-Parca-Baslangic
+        in: header
+        required: true
+        description: Parçanın dosyadaki başlangıç baytı (0'dan başlar).
+        schema:
+          type: integer
+          minimum: 0
+      description: |
+        Ham gövde = parça (en çok 8 MiB; `Content-Length` zorunlu), `X-Parca-Baslangic` = parçanın dosyadaki başlangıç
+        baytı. Parçalar SIRAYLA gönderilir. Yanıt `{yukleme_id, yazilan}`; sıra uyuşmazsa **409 `parca_sirasi`** ve
+        `ayrinti.yazilan` (sunucudaki bayt sayısı) döner — oradan sürdürün.
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '200':
+          description: Parça yazıldı
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ParcaYazildi'
+        '400':
+          description: '`X-Parca-Baslangic` yok ya da geçersiz; gövde `Content-Length` ile uyuşmuyor'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - parca_baslangic
+          - govde_eksik
+        '401':
+          $ref: '#/components/responses/Kimliksiz'
+        '404':
+          description: İkiz bu çalışma alanında yok ya da yükleme bulunamadı (süresi dolmuş olabilir)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - ikiz_yok
+          - yukleme_yok
+        '409':
+          description: Parça sırası uyuşmuyor (`ayrinti.yazilan`'dan sürdürün); ikiz hazır asistan ya da siliniyor
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - parca_sirasi
+          - asistan_kilitli
+          - ikiz_siliniyor
+        '411':
+          description: '`Content-Length` başlığı zorunlu'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - uzunluk_gerekli
+        '413':
+          description: Parça boş, 8 MiB'tan büyük ya da dosyanın kalan boyutunu aşıyor
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - parca_buyuk
+        '502':
+          description: Dosya deposuna ulaşılamadı
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - depo_ulasilmaz
+        '503':
+          description: Servis geçici olarak kullanılamıyor
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - anahtar_tanimsiz
+          - servis_yapilandirilmadi
+    delete:
+      tags:
+      - uretim
+      summary: Parçalı yüklemeyi iptal et
+      x-kapsam: ikiz:yaz
+      x-ozet-en: Cancel a chunked upload
+      description: Yarım yüklemeyi siler (en iyi çaba; 204). Biçimsiz `yukleme_id` 404 `yukleme_yok`.
+      responses:
+        '204':
+          description: İptal edildi
+        '401':
+          $ref: '#/components/responses/Kimliksiz'
+        '404':
+          description: İkiz bu çalışma alanında yok ya da `yukleme_id` biçimsiz
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - ikiz_yok
+          - yukleme_yok
+        '409':
+          description: İkiz hazır asistan ya da siliniyor
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - asistan_kilitli
+          - ikiz_siliniyor
+        '503':
+          $ref: '#/components/responses/AnahtarYok'
+  /v1/ikizler/{dis_id}/varliklar/parcali/{yukleme_id}/bitir:
+    parameters:
+    - $ref: '#/components/parameters/DisId'
+    - $ref: '#/components/parameters/YuklemeId'
+    post:
+      tags:
+      - uretim
+      summary: Parçalı yüklemeyi bitir
+      x-kapsam: ikiz:yaz
+      x-ozet-en: Finish a chunked upload
+      description: |
+        Bütün parçalar geldiyse dosyayı kaydeder; yanıt tek istekli yüklemeyle aynı varlık gövdesidir. Parçalar eksikse **409
+        `yukleme_eksik`**; dosya JPEG/PNG/MP4 değilse **415 `dosya_bicimi`**. Rıza burada yeniden denetlenir. Gövde yok.
+      responses:
+        '201':
+          description: Dosya kaydedildi
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Varlik'
+        '401':
+          $ref: '#/components/responses/Kimliksiz'
+        '403':
+          description: İkizin kullanılabilir rızası yok ya da rızanın kapsamında görüntü yok
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - riza_yok
+        '404':
+          description: İkiz bu çalışma alanında yok ya da yükleme bulunamadı (süresi dolmuş olabilir)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - ikiz_yok
+          - yukleme_yok
+        '409':
+          description: Parçaların tamamı gelmedi; alan kotası dolu; ikiz hazır asistan ya da siliniyor; rıza bu arada iptal
+            edildi
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - yukleme_eksik
+          - kota_asildi
+          - asistan_kilitli
+          - ikiz_siliniyor
+          - riza_yok
+        '413':
+          description: Dosya çok büyük
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - dosya_buyuk
+        '415':
+          description: Dosya JPEG, PNG ya da MP4 değil
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - dosya_bicimi
+        '502':
+          description: Dosya deposuna ulaşılamadı
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - depo_ulasilmaz
+        '503':
+          description: Servis geçici olarak kullanılamıyor
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - anahtar_tanimsiz
+          - servis_yapilandirilmadi
+  /v1/ikizler/{dis_id}/varliklar/{varlik_id}:
+    parameters:
+    - $ref: '#/components/parameters/DisId'
+    - name: varlik_id
+      in: path
+      required: true
+      description: Yüz dosyasının kimliği (`varlik_id`).
+      schema:
+        type: string
+    delete:
+      tags:
+      - uretim
+      summary: Yüz dosyasını sil
+      x-kapsam: ikiz:yaz
+      x-ozet-en: Delete a face file
+      description: |
+        Yüz dosyasını siler (alan kotasında yer açar). Dosya yoksa ya da başka ikizinse **404 `varlik_yok`**.
+      responses:
+        '204':
+          description: Silindi
+        '401':
+          $ref: '#/components/responses/Kimliksiz'
+        '404':
+          description: İkiz bu çalışma alanında yok ya da dosya bulunamadı
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - ikiz_yok
+          - varlik_yok
+        '409':
+          description: İkiz hazır asistan ya da siliniyor
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - asistan_kilitli
+          - ikiz_siliniyor
+        '503':
+          $ref: '#/components/responses/AnahtarYok'
+  /v1/ikizler/{dis_id}/uret:
+    parameters:
+    - $ref: '#/components/parameters/DisId'
+    post:
+      tags:
+      - uretim
+      summary: Görüntü (avatar) üretimini başlat
+      x-kapsam: ikiz:yaz
+      x-ozet-en: Start avatar generation
+      description: |
+        Yüklenmiş yüz dosyasından ikizin görüntüsünü üretir (eşzamansız). Yanıt **202** `{is_id, avatar_id, kredi}`;
+        ilerlemeyi `GET /v1/ikizler/{dis_id}` gövdesindeki `uretim` ve `eksikler` ile yoklayın (öneri: 10 sn). Videodan
+        üretim ~1–2 dk, fotoğraftan birkaç dakika sürer; süren bir görüşme varken iş sırada bekler. Fotoğraftan üretimde
+        `foto_onay: true` zorunludur (**422 `foto_onay_gerekli`**): fotoğraftan video sentezleneceğinin kabulü.
+
+        **Bedel:** `GET /v1/ikizler/{dis_id}` → `uretim_bedeli.milli` değerini `beklenen_milli` olarak gönderebilirsiniz;
+        bedel bu arada değiştiyse **409 `fiyat_degisti`** (`ayrinti.milli`). Kredi yetmezse **402 `kredi_yok`**
+        (`ayrinti.gereken_milli`, `ayrinti.bakiye_milli`).
+
+        **Sıra:** çalışma alanı başına aynı anda TEK üretim (**409 `alan_uretimde`** — 30 sn sonra yeniden deneyin); aynı
+        ikizde süren üretim varken **409 `avatar_uretiliyor`**; sunucu kuyruğu doluysa **429 `kuyruk_dolu`** +
+        `Retry-After`. Çalışma alanı başına saatte 10 üretim (**429 `oran_asildi`**).
+
+        Çalışma alanında üretim yönetici onayına bağlıysa yanıt **202** `{talep_id, durum, mod, olusturuldu}` olur (kredi
+        düşülmez; ikizde bekleyen talep varken **409 `talep_var`**).
+
+        **Portre:** üretim bittiğinde ikizin portresi kendiliğinden kaydedilir ve `GET /v1/ikizler/{dis_id}/portre` ile
+        okunur (`medya:oku`; rıza kapsamı ses ve görüntü). Yeniden üretim portreyi yeniler. Portre ikizin hazır olmasını
+        geciktirmez: çıkarılamazsa ikiz yine hazır olur ve portre ucu 404 `portre_yok` verir.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UretIstek'
+      responses:
+        '202':
+          description: Üretim kabul edildi (ya da yönetici onayına bağlı çalışma alanında talep açıldı)
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - $ref: '#/components/schemas/UretimKabul'
+                - $ref: '#/components/schemas/UretimTalebi'
+        '401':
+          $ref: '#/components/responses/Kimliksiz'
+        '402':
+          description: Kredi yetersiz (`ayrinti.gereken_milli`, `ayrinti.bakiye_milli`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - kredi_yok
+        '403':
+          description: İkizin kullanılabilir rızası yok, kapsamında görüntü yok ya da rıza incelemede
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - riza_yok
+          - riza_onay_bekliyor
+        '404':
+          description: İkiz bu çalışma alanında yok ya da yüz dosyası bulunamadı
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - ikiz_yok
+          - varlik_yok
+        '409':
+          description: |
+            Dosya eski bir rızayla yüklenmiş (yeniden yükleyin); bu ikizde ya da çalışma alanında süren üretim var; bedel
+            değişti; bekleyen talep var; ikizin görüntüsünü yönetici hazırlıyor; ikiz hazır asistan ya da siliniyor
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - varlik_rizasi_gecersiz
+          - avatar_uretiliyor
+          - alan_uretimde
+          - fiyat_degisti
+          - talep_var
+          - yol_yonetici_gerekli
+          - asistan_kilitli
+          - ikiz_siliniyor
+        '422':
+          description: Gövde geçersiz ya da fotoğraftan üretimde `foto_onay` true değil
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - dogrulama_hatasi
+          - foto_onay_gerekli
+        '429':
+          description: Üretim kuyruğu dolu ya da saatlik üretim sınırı doldu (`Retry-After`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - kuyruk_dolu
+          - oran_asildi
+        '502':
+          description: Üretim servisine ya da dosya deposuna ulaşılamadı
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - avatar_ulasilmaz
+          - depo_ulasilmaz
+        '503':
+          description: Servis geçici olarak kullanılamıyor, üretim şu an kapalı ya da üretim başlatılamadı
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hata'
+          x-kodlar:
+          - anahtar_tanimsiz
+          - servis_yapilandirilmadi
+          - uretim_kapali
+          - avatar_hatasi
+components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: '`<kid>.<sır>` (ör. `dk_live_1a2b3c4d.<48 hex>`). Yalnız sunucunuzda kullanın.'
+    BearerAuth:
+      type: http
+      scheme: bearer
+      description: '`Authorization: Bearer <kid>.<sır>` — X-API-Key ile birebir aynı değer.'
+  headers:
+    X-Request-Id:
+      description: İstek kimliği; gönderirseniz korunur, yoksa üretilir. Hata gövdesindeki `istek_id` ile aynı.
+      schema:
+        type: string
+    X-Ikiz-Surum:
+      description: Sunucu sürümü.
+      schema:
+        type: string
+    Deprecation:
+      description: 'Eskiyen uç (RFC 9745): `@1790197200`. Kaldırma tarihi henüz yok.'
+      schema:
+        type: string
+        const: '@1790197200'
+    Link:
+      description: 'Eskiyen uçların açıklaması: `</gelistiriciler#eskiyen-uclar>; rel="deprecation"`.'
+      schema:
+        type: string
+  parameters:
+    OturumId:
+      name: oturum_id
+      in: path
+      required: true
+      description: Görüşme kimliği (uuid).
+      schema:
+        type: string
+    DisId:
+      name: dis_id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: ^[A-Za-z0-9][A-Za-z0-9._@-]{0,127}$
+    YuklemeId:
+      name: yukleme_id
+      in: path
+      required: true
+      description: Parçalı yüklemenin kimliği (başlatma yanıtındaki `yukleme_id`).
+      schema:
+        type: string
+    DosyaAdi:
+      name: X-Dosya-Adi
+      in: header
+      required: false
+      description: Dosyanın adı, yüzde kodlu UTF-8 (en çok 120 karakter); yalnız listede gösterilir.
+      schema:
+        type: string
+    KlipEtiket:
+      name: etiket
+      in: query
+      required: false
+      description: |
+        Derse özel klibin etiketi (ör. `ders-01`): küçük harf, rakam ve `-`; ilk karakter harf ya da rakam; en çok 48.
+        Verilmezse varsayılan karşılama klibi.
+      schema:
+        type: string
+        maxLength: 48
+        pattern: ^$|^[a-z0-9][a-z0-9-]{0,47}$
+    KlipDil:
+      name: dil
+      in: query
+      required: false
+      description: Klibin dili (`tr` | `en`). Verilmezse ikizin dilindeki klip, o yoksa en yeni klip.
+      schema:
+        type: string
+        enum:
+        - tr
+        - en
+  responses:
+    Kimliksiz:
+      description: Anahtar eksik, geçersiz ya da iptal edilmiş
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Hata'
+      x-kodlar:
+      - anahtar_eksik
+      - anahtar_gecersiz
+    AnahtarYok:
+      description: Servis geçici olarak kullanılamıyor
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Hata'
+      x-kodlar:
+      - anahtar_tanimsiz
+      - gomme_anahtar_yok
+      - gomme_kimlik
+    Yok:
+      description: İkiz bu çalışma alanında yok
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Hata'
+      x-kodlar:
+      - ikiz_yok
+    Gecersiz:
+      description: Gövde doğrulaması başarısız (alan adları döner, değerler dönmez)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Hata'
+      x-kodlar:
+      - dogrulama_hatasi
+      - metin_bos
+    YetkiYok:
+      description: Bu işlem için yetkiniz yok
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Hata'
+      x-kodlar:
+      - yetki_yok
+    OturumYok:
+      description: Görüşme bulunamadı
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Hata'
+      x-kodlar:
+      - oturum_yok
+    OturumKapandi:
+      description: Görüşme sona erdi (`ayrinti.neden`)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Hata'
+      x-kodlar:
+      - oturum_kapandi
+    OturumHazirDegil:
+      description: Görüşme hazırlanıyor; birkaç saniye sonra yeniden deneyin
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Hata'
+      x-kodlar:
+      - oturum_hazir_degil
+    OranAsildi:
+      description: Çok sık istek (`Retry-After`)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Hata'
+      x-kodlar:
+      - oran_asildi
+    HazirDegil:
+      description: İkiz yayında değil
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Hata'
+      x-kodlar:
+      - ikiz_hazir_degil
+  schemas:
+    Hata:
+      type: object
+      required:
+      - hata
+      properties:
+        hata:
+          type: object
+          required:
+          - kod
+          - mesaj
+          properties:
+            kod:
+              type: string
+            mesaj:
+              type: string
+            istek_id:
+              type:
+              - string
+              - 'null'
+            ayrinti:
+              type: array
+              items:
+                type: object
+                properties:
+                  alan:
+                    type: string
+                  tur:
+                    type: string
+                  mesaj:
+                    type: string
+    Saglik:
+      type: object
+      required:
+      - ok
+      - db
+      - anahtar
+      - ad
+      - surum
+      properties:
+        ok:
+          type: boolean
+        db:
+          type: boolean
+        anahtar:
+          type: boolean
+        ad:
+          type: string
+        surum:
+          type: string
+    Surum:
+      description: Anahtar türüne göre iki gövdeden biri.
+      oneOf:
+      - $ref: '#/components/schemas/SurumTam'
+      - $ref: '#/components/schemas/SurumMusteri'
+    SurumMusteri:
+      type: object
+      additionalProperties: false
+      required:
+      - ad
+      - surum
+      - kiraci
+      - kid
+      - yonetici
+      - ortam
+      - kapsamlar
+      description: Müşteri anahtarının sürüm gövdesi.
+      properties:
+        ad:
+          type: string
+        surum:
+          type: string
+          description: Sunucu sürümü
+        kiraci:
+          type: string
+          description: Anahtarın çalışma alanı
+        kid:
+          type: string
+          description: Anahtarın adı (`dk_live_…` / `dk_test_…`)
+        yonetici:
+          type: boolean
+          const: false
+        ortam:
+          type: string
+          enum:
+          - live
+          - test
+        kapsamlar:
+          type: array
+          items:
+            type: string
+            enum:
+            - ikiz:oku
+            - ikiz:yaz
+            - bilgi:yaz
+            - oturum
+            - kullanim:oku
+            - ses:uret
+            - medya:oku
+    SurumTam:
+      type: object
+      required:
+      - ad
+      - surum
+      - kiraci
+      - gomme
+      - canli
+      description: Ortam ve yönetici anahtarlarının sürüm gövdesi.
+      properties:
+        ad:
+          type: string
+        surum:
+          type: string
+        kiraci:
+          type: string
+        kid:
+          type: string
+        yonetici:
+          type: boolean
+        gomme:
+          type: object
+          properties:
+            url:
+              type: string
+            model:
+              type: string
+            boyut:
+              type: integer
+            erisilebilir:
+              type: boolean
+        canli:
+          type: object
+          properties:
+            url:
+              type: string
+    Persona:
+      type: object
+      additionalProperties: false
+      properties:
+        hitap:
+          type: string
+          maxLength: 200
+        ton:
+          type: string
+          maxLength: 200
+        uzunluk_kurali:
+          type: string
+          maxLength: 500
+        kurallar:
+          type: array
+          maxItems: 20
+          items:
+            type: string
+            maxLength: 500
+        karsilama:
+          type: string
+          maxLength: 400
+        talimat:
+          type: string
+          maxLength: 4000
+        bilinmiyor:
+          type: string
+          maxLength: 400
+          description: İkizin bilmediği bir şey sorulduğunda vereceği yanıt. Bilgi tabanı boşken ikiz genel sorulara genel
+            bilgisiyle yanıt verir; bu yanıtı yalnız gerçekten bilmediği ayrıntıda söyler.
+        ton_kodu:
+          type: string
+          enum:
+          - resmi
+          - samimi
+          - teknik
+        uzunluk_kodu:
+          type: string
+          enum:
+          - kisa
+          - orta
+          - uzun
+        korkuluklar:
+          type: array
+          maxItems: 4
+          uniqueItems: true
+          items:
+            type: string
+            enum:
+            - nomed
+            - noprice
+            - onlykb
+            - yonlendir
+          description: '`onlykb` (yalnız bilgi tabanından yanıtlar) yalnız ikizin bilgi tabanında en az bir parça varken uygulanır
+            (`parca_sayisi > 0`; belgeler işlenip eklenince). Bilgi tabanı boşken ikiz genel sorulara genel bilgisiyle yanıt
+            verir. `nomed`, `noprice` ve `yonlendir` her durumda uygulanır.'
+        iletisim:
+          type: string
+          maxLength: 200
+    IkizYaz:
+      type: object
+      additionalProperties: false
+      required:
+      - ad_soyad
+      properties:
+        ad_soyad:
+          type: string
+          minLength: 1
+          maxLength: 200
+        unvan:
+          type: string
+          maxLength: 100
+        kurum:
+          type: string
+          maxLength: 200
+        uzmanlik:
+          type: string
+          maxLength: 500
+        persona:
+          $ref: '#/components/schemas/Persona'
+        ses_id:
+          type:
+          - string
+          - 'null'
+          pattern: ^[a-z0-9][a-z0-9-]{7,63}$
+        avatar_id:
+          type:
+          - string
+          - 'null'
+          maxLength: 128
+        durum:
+          type:
+          - string
+          - 'null'
+          enum:
+          - taslak
+          - hazir
+          - kapali
+          - null
+    Ikiz:
+      type: object
+      required:
+      - id
+      - ad_soyad
+      - durum
+      - parca_sayisi
+      - olusturuldu
+      - guncellendi
+      properties:
+        id:
+          type: string
+        ad_soyad:
+          type: string
+        unvan:
+          type: string
+        kurum:
+          type: string
+        uzmanlik:
+          type: string
+        persona:
+          $ref: '#/components/schemas/Persona'
+        ses_id:
+          type:
+          - string
+          - 'null'
+        avatar_id:
+          type:
+          - string
+          - 'null'
+        durum:
+          type: string
+          enum:
+          - taslak
+          - hazir
+          - kapali
+        parca_sayisi:
+          type: integer
+        olusturuldu:
+          type: string
+          format: date-time
+        guncellendi:
+          type: string
+          format: date-time
+    IkizAyrinti:
+      description: '`Ikiz` alanları + `dil` + `diller` + `riza` + `izinler` + `eksikler` + `uretim` + `uretim_bedeli` (yalnız
+        tekil okumada).'
+      allOf:
+      - $ref: '#/components/schemas/Ikiz'
+      - type: object
+        required:
+        - dil
+        - diller
+        - riza
+        - izinler
+        - eksikler
+        - uretim
+        - uretim_bedeli
+        properties:
+          dil:
+            type: string
+            description: İkizin ana (birincil) dili, ISO 639-1 kodu (ör. `tr`, `en`). Yeni kodlar eklenebilir.
+            examples:
+            - tr
+          diller:
+            type: array
+            minItems: 1
+            uniqueItems: true
+            items:
+              type: string
+            description: |
+              İkizin konuşabildiği diller (ISO 639-1). Ana dil (`dil`) her zaman listededir ama ilk öğe olmayabilir;
+              tek dilli ikizde yalnız ana dil döner.
+            examples:
+            - - tr
+              - en
+          eksikler:
+            type: array
+            items:
+              type: string
+            description: |
+              İkizin yayına çıkması için eksikler: `riza`, `ses`, `avatar` alt kümesi (bu sırayla). Boşsa ikiz hazırdır;
+              `taslak` ikiz son eksik kapanınca kendiliğinden `hazir` olur.
+          uretim:
+            oneOf:
+            - $ref: '#/components/schemas/UretimDurumu'
+            - type: 'null'
+            description: İkizin süren ya da son görüntü üretimi; hiç başlatılmadıysa `null`.
+          uretim_bedeli:
+            oneOf:
+            - $ref: '#/components/schemas/UretimBedeli'
+            - type: 'null'
+            description: Bir sonraki görüntü üretiminin bedeli; okunamıyorsa `null`.
+          riza:
+            oneOf:
+            - $ref: '#/components/schemas/RizaDurumu'
+            - type: 'null'
+            description: |
+              İkizin güncel sesine bağlı rızanın durumu; ikizin sesi yoksa `null`. Rıza iptal edilmişse nesne döner ve
+              `var` false olur. Alanlar sese bağlı rızanındır; ikizin en son verdiği rıza farklı olabilir (ses yeniden
+              kaydedilene kadar).
+          izinler:
+            type: object
+            required:
+            - api_seslendirme
+            properties:
+              api_seslendirme:
+                type: boolean
+                description: API ile seslendirme açık mı; false iken seslendirme 403 `seslendirme_kapali`. Kapsamı ses ve
+                  görüntü olan rıza bu API ile iletildiğinde kendiliğinden açılır; çalışma alanının sahibi panelden kapatıp
+                  açabilir.
+    RizaDurumu:
+      type: object
+      required:
+      - var
+      - iliski
+      - kanal
+      - kapsam
+      - dil
+      description: Rıza durumu (kişisel veri içermez).
+      properties:
+        var:
+          type: boolean
+          description: |
+            Seslendirmenin rıza koşulu sağlanıyor mu: true iken seslendirme `riza_yok` vermez. İlişki (`iliski`) ve izin
+            (`izinler.api_seslendirme`) ayrıca gerekir; işleme yeri rızası eksikse seslendirme 409 `riza_ab_gerekli` verebilir.
+        iliski:
+          type: string
+          enum:
+          - kendisi
+          - ucuncu_kisi
+          description: '`ucuncu_kisi` (başkası adına verilmiş rıza) iken seslendirme 403 `riza_kapsami_yetersiz` verir.'
+        kanal:
+          type: string
+          enum:
+          - kayit_kabulu
+          - belge
+          - beyan
+          - lms_tek_onay
+          description: |
+            Rızanın alındığı yol: `kayit_kabulu` (kişinin kendisi, kayıtta kabul edilen genel metin), `belge` (rıza belgesi
+            yüklendi), `beyan` (panelde beyan), `lms_tek_onay` (API ile iletilen kabul).
+        kapsam:
+          type: array
+          items:
+            type: string
+            enum:
+            - ses
+            - goruntu
+          description: Rızanın kapsadığı veriler (alfabetik).
+        dil:
+          type:
+          - string
+          - 'null'
+          enum:
+          - tr
+          - en
+          - null
+          description: Rızanın onaylandığı dil; bilinmiyorsa `null` (şu an hep `null`).
+    IkizListesi:
+      type: object
+      required:
+      - toplam
+      - limit
+      - offset
+      - ikizler
+      properties:
+        toplam:
+          type: integer
+        limit:
+          type: integer
+        offset:
+          type: integer
+        ikizler:
+          type: array
+          items:
+            $ref: '#/components/schemas/Ikiz'
+    BilgiEkle:
+      type: object
+      additionalProperties: false
+      required:
+      - baslik
+      - icerik
+      properties:
+        baslik:
+          type: string
+          minLength: 1
+          maxLength: 300
+        icerik:
+          type: string
+          minLength: 1
+        kategori:
+          type: string
+          maxLength: 50
+          default: genel
+        kaynak:
+          type: string
+          maxLength: 200
+    Bilgi:
+      type: object
+      required:
+      - id
+      - kategori
+      - baslik
+      - icerik
+      - olusturuldu
+      properties:
+        id:
+          type: integer
+        kategori:
+          type: string
+        baslik:
+          type: string
+        icerik:
+          type: string
+        kaynak:
+          type: string
+        olusturuldu:
+          type: string
+          format: date-time
+    BilgiListesi:
+      type: object
+      required:
+      - toplam
+      - limit
+      - offset
+      - bilgiler
+      properties:
+        toplam:
+          type: integer
+        limit:
+          type: integer
+        offset:
+          type: integer
+        bilgiler:
+          type: array
+          items:
+            $ref: '#/components/schemas/Bilgi'
+    AraIstek:
+      type: object
+      additionalProperties: false
+      required:
+      - sorgu
+      properties:
+        sorgu:
+          type: string
+          minLength: 1
+          maxLength: 2000
+        top_k:
+          type: integer
+          minimum: 1
+          maximum: 20
+        min_skor:
+          type: number
+          minimum: 0
+          maximum: 1
+    AraParca:
+      type: object
+      required:
+      - id
+      - baslik
+      - icerik
+      - skor
+      properties:
+        id:
+          type: integer
+        kategori:
+          type: string
+        baslik:
+          type: string
+        icerik:
+          type: string
+        kaynak:
+          type: string
+        skor:
+          type: number
+    AraSonuc:
+      type: object
+      required:
+      - sonuc_sayisi
+      - parcalar
+      properties:
+        sonuc_sayisi:
+          type: integer
+        parcalar:
+          type: array
+          items:
+            $ref: '#/components/schemas/AraParca'
+    PromptIstek:
+      type: object
+      additionalProperties: false
+      properties:
+        sorgu:
+          type:
+          - string
+          - 'null'
+          maxLength: 2000
+        top_k:
+          type: integer
+          minimum: 1
+          maximum: 20
+        min_skor:
+          type: number
+          minimum: 0
+          maximum: 1
+        baglam_ayri:
+          type: boolean
+          default: false
+        sohbet_kapisi:
+          type: boolean
+          default: true
+    PromptSonuc:
+      type: object
+      required:
+      - prompt
+      - kullanilan_parcalar
+      properties:
+        prompt:
+          type: string
+        baglam:
+          type: string
+        kullanilan_parcalar:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: integer
+              baslik:
+                type: string
+              skor:
+                type: number
+    OturumIstek:
+      type: object
+      additionalProperties: false
+      properties:
+        mod:
+          type: string
+          enum:
+          - video
+          - ses
+          - metin
+          default: video
+        not:
+          type:
+          - string
+          - 'null'
+          maxLength: 200
+    BosIstek:
+      type: object
+      additionalProperties: false
+    NabizIstek:
+      type: object
+      additionalProperties: false
+      properties:
+        konusuyor:
+          type: boolean
+          default: false
+    MesajlarIstek:
+      type: object
+      additionalProperties: false
+      required:
+      - metin
+      properties:
+        metin:
+          type: string
+          minLength: 1
+          maxLength: 4000
+        gecmis:
+          type:
+          - array
+          - 'null'
+          maxItems: 64
+          items:
+            type: object
+    SoyleIstek:
+      type: object
+      additionalProperties: false
+      required:
+      - metin
+      properties:
+        metin:
+          type: string
+          minLength: 1
+          maxLength: 2000
+        kesme:
+          type: boolean
+          default: false
+    SozAdayiIstek:
+      type: object
+      additionalProperties: false
+      required:
+      - metin
+      properties:
+        metin:
+          type: string
+          minLength: 1
+          maxLength: 2000
+    SozAdayi:
+      type: object
+      required:
+      - aday
+      - sessizlik_ms
+      properties:
+        aday:
+          type: boolean
+        sessizlik_ms:
+          type:
+          - integer
+          - 'null'
+          minimum: 300
+          maximum: 970
+    SttJetonIstek:
+      type: object
+      additionalProperties: false
+      properties:
+        dil:
+          type:
+          - string
+          - 'null'
+          maxLength: 16
+          description: Konuşma dili (`auto` çok dilli akış için, ya da `tr`, `en`, `tr-TR` gibi ISO/BCP-47 kod).
+        yedek_dil:
+          type:
+          - string
+          - 'null'
+          maxLength: 16
+        sozluk:
+          type:
+          - array
+          - 'null'
+          maxItems: 200
+          items:
+            type: string
+          description: Özel adlar ve alan terimleri (en çok 200 ifade).
+    SttJetonYaniti:
+      type: object
+      required:
+      - saglayici
+      - ws_url
+      - sorgu
+      - jeton
+      - gecerlilik_sn
+      - kalan_jeton
+      properties:
+        saglayici:
+          type: string
+          description: Aktif konuşma tanıma hattının sağlayıcı kodu.
+        ws_url:
+          type: string
+          description: Göreceli `/v1/oturumlar/{oturum_id}/stt/akis` yolu veya doğrudan `wss://` akış adresi.
+        sorgu:
+          type: object
+          required:
+          - model_id
+          - audio_format
+          - commit_strategy
+          properties:
+            model_id:
+              type: string
+            language_code:
+              type: string
+            audio_format:
+              type: string
+              example: pcm_16000
+            commit_strategy:
+              type: string
+              example: manual
+        jeton:
+          type: string
+        gecerlilik_sn:
+          type: integer
+        kalan_jeton:
+          type: integer
+        uc:
+          type: object
+          properties:
+            ara_commit_ms:
+              type: integer
+    AcilisV1:
+      type: object
+      required:
+      - oturum_id
+      - durum
+      - mod
+      - kanal
+      - nabiz_sn
+      - tavan_dk
+      - bosta_sn
+      - kredi
+      properties:
+        oturum_id:
+          type: string
+          format: uuid
+        durum:
+          type: string
+          enum:
+          - hazirlaniyor
+          - acik
+        mod:
+          type: string
+          enum:
+          - video
+          - ses
+          - metin
+        kanal:
+          type: string
+          const: api
+        whep:
+          type:
+          - string
+          - 'null'
+        nabiz_sn:
+          type: integer
+        kopma_sn:
+          type:
+          - integer
+          - 'null'
+        hazirlik_sn:
+          type:
+          - integer
+          - 'null'
+        tavan_dk:
+          type: integer
+        uyari_sn:
+          type:
+          - integer
+          - 'null'
+        bosta_sn:
+          type: integer
+        ice_servers:
+          type: array
+          items:
+            type: object
+            required:
+            - urls
+            - username
+            - credential
+            properties:
+              urls:
+                type: array
+                items:
+                  type: string
+              username:
+                type: string
+              credential:
+                type: string
+        kredi:
+          type: object
+          properties:
+            birim:
+              type: string
+              enum:
+              - api_dk
+              - metin_dk
+            birim_milli:
+              type:
+              - integer
+              - 'null'
+            yuvarlama:
+              type:
+              - string
+              - 'null'
+            katalog_surum:
+              type:
+              - integer
+              - 'null'
+            muaf:
+              type:
+              - boolean
+              - 'null'
+            kip:
+              type: string
+              enum:
+              - golge
+              - uygula
+            kalan_kredi_milli:
+              type:
+              - integer
+              - 'null'
+            kredi_kalan_sn:
+              type:
+              - integer
+              - 'null'
+    MetinYaniti:
+      type: object
+      additionalProperties: false
+      required:
+      - yanit
+      - kaynaklar
+      - imza
+      - kalan_sn
+      properties:
+        yanit:
+          type: string
+        kaynaklar:
+          type: array
+          items:
+            type: object
+            required:
+            - id
+            - baslik
+            - skor
+            properties:
+              id:
+                type: integer
+              baslik:
+                type: string
+              skor:
+                type: number
+        imza:
+          type: string
+          pattern: ^mi_[1-9][0-9]{0,8}\.[A-Za-z0-9_-]{43}$
+        kalan_sn:
+          type:
+          - integer
+          - 'null'
+    OturumV1:
+      type: object
+      required:
+      - oturum_id
+      - kanal
+      - mod
+      - durum
+      properties:
+        oturum_id:
+          type: string
+          format: uuid
+        ikiz_id:
+          type:
+          - string
+          - 'null'
+        kanal:
+          type: string
+          const: api
+        mod:
+          type: string
+          enum:
+          - video
+          - ses
+          - metin
+        durum:
+          type: string
+          enum:
+          - hazirlaniyor
+          - acik
+          - kapali
+        baslangic:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        acildi:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        bitis:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        tavan_bitis:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        kapanis_nedeni:
+          type:
+          - string
+          - 'null'
+        ucretli_sn:
+          type:
+          - integer
+          - 'null'
+        kredi_milli:
+          type:
+          - integer
+          - 'null'
+    NabizV1:
+      type: object
+      required:
+      - durum
+      - kalan_sn
+      - bosta_kalan_sn
+      - uyari
+      - kalan_kredi_milli
+      - kredi_kalan_sn
+      - kredi_uyari
+      properties:
+        durum:
+          type: string
+          enum:
+          - hazirlaniyor
+          - acik
+        kalan_sn:
+          type:
+          - integer
+          - 'null'
+        bosta_kalan_sn:
+          type:
+          - integer
+          - 'null'
+        uyari:
+          type: boolean
+        kalan_kredi_milli:
+          type:
+          - integer
+          - 'null'
+        kredi_kalan_sn:
+          type:
+          - integer
+          - 'null'
+        kredi_uyari:
+          type: boolean
+    KullanimSatiri:
+      type: object
+      properties:
+        oturum_sayisi:
+          type: integer
+        ucretli_sn:
+          type: integer
+        kredi_milli:
+          type: integer
+    KullanimV1:
+      type: object
+      required:
+      - baslangic
+      - bitis
+      - kanal
+      - oturum_sayisi
+      - ucretli_sn
+      - kredi_milli
+      - istenen_milli
+      - ikiz_bazinda
+      - mod_bazinda
+      properties:
+        baslangic:
+          type: string
+          format: date
+        bitis:
+          type: string
+          format: date
+        kanal:
+          type: string
+          enum:
+          - api
+          - widget
+          - hepsi
+        oturum_sayisi:
+          type: integer
+        ucretli_sn:
+          type: integer
+        kredi_milli:
+          type: integer
+        istenen_milli:
+          type: integer
+        ikiz_bazinda:
+          type: array
+          items:
+            allOf:
+            - $ref: '#/components/schemas/KullanimSatiri'
+            - type: object
+              properties:
+                ikiz_id:
+                  type: string
+                ikiz_ad:
+                  type:
+                  - string
+                  - 'null'
+        anahtar_bazinda:
+          type: array
+          items:
+            allOf:
+            - $ref: '#/components/schemas/KullanimSatiri'
+            - type: object
+              properties:
+                kid:
+                  type: string
+        widget_bazinda:
+          type: array
+          items:
+            allOf:
+            - $ref: '#/components/schemas/KullanimSatiri'
+            - type: object
+              properties:
+                widget_id:
+                  type: string
+                ad:
+                  type:
+                  - string
+                  - 'null'
+        mod_bazinda:
+          type: array
+          items:
+            type: object
+            properties:
+              mod:
+                type: string
+              oturum_sayisi:
+                type: integer
+              ucretli_sn:
+                type: integer
+    Oturum:
+      type: object
+      required:
+      - oturum_id
+      - durum
+      properties:
+        oturum_id:
+          type: string
+          format: uuid
+        durum:
+          type: string
+          enum:
+          - acik
+          - kapali
+        whep_url:
+          type: string
+        baslangic:
+          type: string
+          format: date-time
+        bitis:
+          type:
+          - string
+          - 'null'
+          format: date-time
+    SeslendirIstek:
+      type: object
+      additionalProperties: false
+      required:
+      - metin
+      description: Seslendirme isteği.
+      properties:
+        metin:
+          type: string
+          minLength: 1
+          description: |
+            Seslendirilecek metin (Unicode NFC'ye çevrilir; en çok 1500 karakter, boş olamaz). Her cümle ve virgülle
+            ayrılan parça en çok 160 karakter; metinde en çok 40 rakam.
+        dil:
+          type: string
+          enum:
+          - tr
+          - en
+          description: Verilmezse ikizin dili.
+        bicim:
+          type: string
+          enum:
+          - mp3
+          - wav
+          default: mp3
+          description: '`mp3` (audio/mpeg) ya da `wav` (audio/wav).'
+        toplu:
+          type: boolean
+          default: false
+          description: '`true` (toplu üretim): canlı görüşme sürerken beklemeden 503 `ses_mesgul` + `Retry-After` döner.'
+    KarsilamaKlibi:
+      type: object
+      required:
+      - ikiz_id
+      - metin
+      - etiket
+      - dil
+      - guncel
+      - video
+      - portre
+      - yapay_zeka_uretimi
+      - olusturuldu
+      description: Karşılama klibinin bilgisi.
+      properties:
+        ikiz_id:
+          type: string
+        metin:
+          type: string
+          description: Klipte söylenen karşılama metni.
+        etiket:
+          type: string
+          description: Derse özel klibin etiketi; boş dizgi = varsayılan karşılama klibi.
+        dil:
+          type: string
+          enum:
+          - tr
+          - en
+        guncel:
+          type:
+          - boolean
+          - 'null'
+          description: |
+            Varsayılan klipte: klip ikizin şu anki karşılama metnini mi söylüyor. Derse özel klipte `null` (metni siz
+            belirlersiniz).
+        video:
+          type: object
+          required:
+          - url
+          - mime
+          - bayt
+          - sha256
+          properties:
+            url:
+              type: string
+              description: |
+                Videonun adresi (aynı anahtarla çağrılır); derse özel klipte klibi seçen `etiket`/`dil` parametrelerini taşır.
+            mime:
+              type: string
+              const: video/mp4
+            bayt:
+              type: integer
+            sure_sn:
+              type:
+              - number
+              - 'null'
+            sha256:
+              type: string
+              description: Dosyanın sha256'sı (ETag ile aynı).
+        portre:
+          type:
+          - object
+          - 'null'
+          description: Klibe eşlik eden portre (`GET …/portre`; ikiz başına, bütün kliplerde aynı); yoksa null.
+          properties:
+            url:
+              type: string
+            mime:
+              type: string
+              enum:
+              - image/png
+              - image/jpeg
+            bayt:
+              type: integer
+        yapay_zeka_uretimi:
+          type: boolean
+          const: true
+        olusturuldu:
+          type: string
+          format: date-time
+    DinlemeDonguleri:
+      type: object
+      required:
+      - ikiz_id
+      - donguler
+      - yapay_zeka_uretimi
+      description: İkizin dinleme döngüleri.
+      properties:
+        ikiz_id:
+          type: string
+        donguler:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required:
+            - ad
+            - sha256
+            - sure_sn
+            - kare
+            - fps
+            - avatar_id
+            - kapi_sinifi
+            - video
+            properties:
+              ad:
+                type: string
+                description: Döngünün adı (video adresinde kullanılır).
+              sha256:
+                type: string
+                description: Videonun sha256'sı (ETag ile aynı).
+              sure_sn:
+                type: number
+                description: Döngünün süresi (saniye).
+              kare:
+                type: integer
+                description: Kare sayısı.
+              fps:
+                type: integer
+                description: Saniyedeki kare sayısı (25).
+              genislik:
+                type:
+                - integer
+                - 'null'
+                description: Videonun genişliği (piksel).
+              yukseklik:
+                type:
+                - integer
+                - 'null'
+                description: Videonun yüksekliği (piksel).
+              avatar_id:
+                type: string
+                description: Döngünün ait olduğu görüntünün kimliği.
+              yuz_sha256:
+                type:
+                - string
+                - 'null'
+                description: Döngünün üretildiği yüz görüntüsünün özeti; görüntü yenilenince değişir.
+              kapi_sinifi:
+                type: string
+                enum:
+                - kalite
+                - sert
+                - elle
+                - kapisiz
+                description: 'Döngünün kalite sınıfı: `kalite`, `sert`, `elle` ya da `kapisiz`.'
+              video:
+                type: object
+                required:
+                - url
+                - mime
+                - bayt
+                properties:
+                  url:
+                    type: string
+                    description: Videonun adresi (aynı anahtarla çağrılır).
+                  mime:
+                    type: string
+                    const: video/mp4
+                  bayt:
+                    type: integer
+        yapay_zeka_uretimi:
+          type: boolean
+          const: true
+    RizaMetni:
+      type: object
+      required:
+      - surum
+      - baslik
+      - maddeler
+      description: Rıza metni (Türkçe ve İngilizce).
+      properties:
+        surum:
+          type: string
+          description: Metnin sürümü.
+        baslik:
+          type: object
+          description: 'Başlık: `{tr, en}`.'
+          additionalProperties:
+            type: string
+        maddeler:
+          type: object
+          description: 'Maddeler: `{tr: […], en: […]}`.'
+          additionalProperties:
+            type: array
+            items:
+              type: string
+    RizaIstek:
+      type: object
+      additionalProperties: false
+      required:
+      - kisi_ad_soyad
+      - iliski
+      - kanal
+      - metin_surumu
+      - kabul_zamani
+      - onay
+      description: Rıza beyanı. Bilinmeyen alan 422.
+      properties:
+        kisi_ad_soyad:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: Rızayı veren kişinin adı soyadı.
+        iliski:
+          type: string
+          enum:
+          - kendisi
+          description: Yalnız `kendisi` (kişi kendi ikizi için onay verir).
+        kanal:
+          type: string
+          enum:
+          - lms_tek_onay
+          description: 'Sabit: `lms_tek_onay`.'
+        kapsam:
+          type: array
+          minItems: 1
+          maxItems: 2
+          items:
+            type: string
+            enum:
+            - ses
+            - goruntu
+          default:
+          - ses
+          - goruntu
+          description: Rızanın kapsadığı veriler; verilmezse ikisi.
+        metin_surumu:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: Kişiye gösterdiğiniz onay metninin KENDİ sürümünüz.
+        kabul_zamani:
+          type: string
+          format: date-time
+          description: Kişinin onayladığı an (ISO 8601, saat dilimli); gelecekte olamaz (5 dk tolerans).
+        kabul_eden_ref:
+          type:
+          - string
+          - 'null'
+          minLength: 1
+          maxLength: 128
+          description: Sisteminizdeki kullanıcı kimliği (iz için; e-posta yazmayın).
+        onay:
+          type: boolean
+          description: '`true` olmalı: kişinin metni kabul ettiğinin beyanı.'
+    RizaBeyani:
+      type: object
+      required:
+      - riza_id
+      - durum
+      - kanal
+      - kapsam
+      - kullanilabilir
+      - metin_surumu
+      - kabul_zamani
+      description: Kaydedilen rıza.
+      properties:
+        riza_id:
+          type: string
+          format: uuid
+          description: Rızanın kimliği.
+        durum:
+          type: string
+          description: Rızanın durumu (`beyan`).
+        kanal:
+          type: string
+          enum:
+          - lms_tek_onay
+        kapsam:
+          type: array
+          items:
+            type: string
+            enum:
+            - ses
+            - goruntu
+          description: Rızanın kapsadığı veriler (alfabetik).
+        kullanilabilir:
+          type: boolean
+          description: Rıza üretim için kullanılabilir mi (`false` ise platform yöneticisinin incelemesi bekleniyor).
+        metin_surumu:
+          type: string
+          description: Gönderdiğiniz onay metni sürümü.
+        kabul_zamani:
+          type:
+          - string
+          - 'null'
+          format: date-time
+          description: Kişinin onayladığı an (UTC).
+    OkumaMetni:
+      type: object
+      required:
+      - dil
+      - paragraflar
+      - referans_metin
+      description: Ses kaydı okuma metni.
+      properties:
+        dil:
+          type: string
+          enum:
+          - tr
+          - en
+        paragraflar:
+          type: array
+          items:
+            type: string
+          description: Dört paragraf.
+        referans_metin:
+          type: string
+          description: Resmi 1. paragraf; metin eşlemeli kayıtta `referans_metin` olarak aynen gönderilir.
+    SesKaydiIstek:
+      type: object
+      required:
+      - referans
+      description: Ses kaydı formu. Bilinmeyen alan ya da başka adlı dosya 422.
+      properties:
+        referans:
+          type: string
+          format: binary
+          description: 'Ses dosyası: WAV, MP3, M4A/AAC, OGG, WebM (Opus) ya da FLAC (30–120 sn; en çok 25 MB).'
+        referans_metin:
+          type: string
+          description: 'Metin eşlemeli kip: `GET /v1/okuma-metni`''ndeki `referans_metin` (aynen). `kesit_sn` ile birlikte.'
+        kesit_sn:
+          type: number
+          minimum: 5
+          maximum: 30
+          description: Kaydın sese dönüştürülecek ilk bölümünün süresi (sn); verilmezse ilk 30 sn.
+        temizle:
+          type: string
+          description: 'Gürültü temizliği: `true` ya da `false`; verilmezse sunucu ayarı.'
+    SesKaydi:
+      type: object
+      required:
+      - voice_id
+      - durum
+      - referans_sn
+      - temizlendi
+      - gurultu_tabani_db
+      - rumble_db
+      - dogrulama
+      - kopyalar
+      description: Üretilen ses.
+      properties:
+        voice_id:
+          type: string
+          description: Sesin kimliği (ikizin `ses_id` alanına da yazılır).
+        durum:
+          type: string
+          enum:
+          - etkin
+          - askida
+          description: '`etkin`: kullanıma hazır. `askida`: bağlı rıza kullanılabilir olunca açılır.'
+        referans_sn:
+          type:
+          - number
+          - 'null'
+          description: Sese dönüştürülen kesitin süresi (sn).
+        temizlendi:
+          type:
+          - boolean
+          - 'null'
+          description: Gürültü temizliği uygulandı mı.
+        gurultu_tabani_db:
+          type: object
+          description: Gürültü tabanı ölçümü `{once, sonra}` (dB; ölçülmediyse `null`).
+        rumble_db:
+          type: object
+          description: Düşük frekans gürültüsü ölçümü `{once, sonra}` (dB; ölçülmediyse `null`).
+        dogrulama:
+          type: object
+          description: Doğrulama ölçümleri `{kapsam, fazla, benzerlik, sinama_sn}`; yapılmayan adım `null`.
+        kopyalar:
+          type: array
+          items:
+            type: object
+          description: Sesin dış hizmetlerdeki kopyaları (çoğunlukla boş).
+    Varlik:
+      type: object
+      required:
+      - varlik_id
+      - tur
+      - mime
+      - bayt
+      - ozgun_ad
+      - olusturuldu
+      description: Yüz dosyası.
+      properties:
+        varlik_id:
+          type: string
+          description: Dosyanın kimliği (32 hex); `…/uret` gövdesinde kullanılır.
+        tur:
+          type: string
+          enum:
+          - yuz_foto
+          - yuz_video
+        mime:
+          type: string
+        bayt:
+          type: integer
+        ozgun_ad:
+          type: string
+          description: '`X-Dosya-Adi` ile gönderilen ad.'
+        olusturuldu:
+          type: string
+          format: date-time
+    VarlikListesi:
+      type: object
+      required:
+      - varliklar
+      properties:
+        varliklar:
+          type: array
+          items:
+            $ref: '#/components/schemas/Varlik'
+    ParcaliBaslat:
+      type: object
+      additionalProperties: false
+      required:
+      - boyut
+      properties:
+        ad:
+          type: string
+          maxLength: 200
+          default: ''
+          description: Dosyanın adı.
+        boyut:
+          type: integer
+          minimum: 1
+          description: Dosyanın toplam boyutu (bayt; en çok 500 MB).
+    ParcaliYukleme:
+      type: object
+      required:
+      - yukleme_id
+      - parca_bayt
+      - boyut
+      properties:
+        yukleme_id:
+          type: string
+          description: Yüklemenin kimliği (32 hex).
+        parca_bayt:
+          type: integer
+          description: Bir parçanın en büyük boyutu (bayt).
+        boyut:
+          type: integer
+    ParcaYazildi:
+      type: object
+      required:
+      - yukleme_id
+      - yazilan
+      properties:
+        yukleme_id:
+          type: string
+        yazilan:
+          type: integer
+          description: Sunucuda yazılmış toplam bayt (sıradaki parçanın başlangıcı).
+    UretIstek:
+      type: object
+      additionalProperties: false
+      required:
+      - varlik_id
+      properties:
+        varlik_id:
+          type: string
+          pattern: ^[0-9a-f]{32}$
+          description: Üretilecek yüz dosyası.
+        foto_onay:
+          type: boolean
+          default: false
+          description: Fotoğraftan üretimde `true` zorunlu.
+        beklenen_milli:
+          type:
+          - integer
+          - 'null'
+          minimum: 0
+          description: Beklediğiniz bedel (`uretim_bedeli.milli`); farklıysa 409 `fiyat_degisti`.
+    UretimKabul:
+      type: object
+      required:
+      - is_id
+      - avatar_id
+      - kredi
+      description: Üretim kabul edildi.
+      properties:
+        is_id:
+          type: string
+          format: uuid
+          description: Üretim işinin kimliği (`uretim.is_id`).
+        avatar_id:
+          type: string
+          description: Üretilecek görüntünün kimliği.
+        kredi:
+          type:
+          - object
+          - 'null'
+          required:
+          - birim
+          - istenen_milli
+          - dusulen_milli
+          - eksik_milli
+          - muaf
+          description: Kredi düşümü.
+          properties:
+            birim:
+              type: string
+              enum:
+              - ikiz_uretim
+              - yeniden_uretim
+            istenen_milli:
+              type: integer
+            dusulen_milli:
+              type: integer
+            eksik_milli:
+              type: integer
+            muaf:
+              type: boolean
+              description: Planınız üretim bedelinden muaf mı (muafsa düşüm 0).
+    UretimTalebi:
+      type: object
+      required:
+      - talep_id
+      - durum
+      - mod
+      - olusturuldu
+      description: Üretim yönetici onayına bağlı; talep açıldı (kredi düşülmedi).
+      properties:
+        talep_id:
+          type: string
+          format: uuid
+        durum:
+          type: string
+        mod:
+          type: string
+        olusturuldu:
+          type: string
+          format: date-time
+    UretimDurumu:
+      type: object
+      required:
+      - is_id
+      - durum
+      - adim
+      - ilerleme
+      - hata
+      description: Görüntü üretiminin durumu.
+      properties:
+        is_id:
+          type: string
+          format: uuid
+        durum:
+          type: string
+          enum:
+          - kuyrukta
+          - calisiyor
+          - hazir
+          - hata
+          - iptal
+        adim:
+          type:
+          - string
+          - 'null'
+          description: Sürmekte olan adımın adı.
+        ilerleme:
+          type:
+          - integer
+          - 'null'
+          minimum: 0
+          maximum: 100
+          description: Yüzde.
+        hata:
+          type:
+          - object
+          - 'null'
+          description: '`durum: hata` iken `{kod, mesaj}`.'
+          properties:
+            kod:
+              type: string
+            mesaj:
+              type: string
+    UretimBedeli:
+      type: object
+      required:
+      - birim
+      - milli
+      - muaf
+      description: Bir sonraki üretimin bedeli.
+      properties:
+        birim:
+          type: string
+          enum:
+          - ikiz_uretim
+          - yeniden_uretim
+          description: '`yeniden_uretim`: ikizin aynı rızayla üretilmiş görüntüsü zaten var (indirimli).'
+        milli:
+          type: integer
+          description: Katalog bedeli (kredinin binde biri); `beklenen_milli` olarak aynen gönderilebilir. Muaf planda düşüm
+            0.
+        muaf:
+          type: boolean
+    MesajIstek:
+      type: object
+      additionalProperties: false
+      required:
+      - metin
+      properties:
+        metin:
+          type: string
+          minLength: 1
+          maxLength: 4000
+        tip:
+          type: string
+          enum:
+          - chat
+          - echo
+          default: chat
+        kesme:
+          type: boolean
+          default: true

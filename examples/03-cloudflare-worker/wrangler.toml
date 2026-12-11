@@ -1,0 +1,7 @@
+name = "dijitalikiz-edge-bff"
+main = "src/index.ts"
+compatibility_date = "2025-01-01"
+
+[vars]
+DIJITALIKIZ_BASE_URL = "https://dijitalikiz.app"
+DIJITALIKIZ_SANDBOX = "true"

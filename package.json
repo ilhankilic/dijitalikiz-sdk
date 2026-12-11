@@ -1,0 +1,29 @@
+{
+  "name": "dijitalikiz-sdk-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Official MIT-licensed developer SDK, React components, MCP server, Python SDK, and AI Vibe-Coder starter kit for dijitalikiz.app",
+  "license": "MIT",
+  "type": "module",
+  "workspaces": [
+    "packages/js",
+    "packages/react",
+    "packages/mcp-server"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "clean": "node -e \"const fs=require('fs'); for (const p of ['packages/js/dist','packages/react/dist','packages/mcp-server/dist']) fs.rmSync(p,{recursive:true,force:true})\""
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "typescript": "^5.7.2",
+    "vitest": "^5.1.2"
+  }
+}

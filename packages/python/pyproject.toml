@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77.0.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,8 +7,34 @@ name = "dijitalikiz"
 version = "0.1.0"
 description = "Official MIT-licensed sync & async Python SDK for the Dijitalİkiz /v1 REST API."
 readme = "README.md"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.10"
+authors = [
+  { name = "Dijitalİkiz", email = "info@dijitalikiz.app" },
+]
+keywords = [
+  "dijitalikiz",
+  "digital-twin",
+  "webrtc",
+  "whep",
+  "rag",
+  "tts",
+  "stt",
+  "sdk",
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Software Development :: Libraries :: Python Modules",
+  "Typing :: Typed",
+]
 dependencies = [
   "httpx>=0.27.0",
 ]
@@ -19,8 +45,17 @@ dev = [
   "pytest-asyncio>=0.23.0",
 ]
 
+[project.urls]
+Homepage = "https://dijitalikiz.app"
+Documentation = "https://github.com/ilhankilic/dijitalikiz-sdk#readme"
+Repository = "https://github.com/ilhankilic/dijitalikiz-sdk"
+Issues = "https://github.com/ilhankilic/dijitalikiz-sdk/issues"
+
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+dijitalikiz = ["py.typed"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

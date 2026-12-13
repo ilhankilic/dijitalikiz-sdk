@@ -1,6 +1,8 @@
 # Dijitalİkiz SDK & AI Starter Kit
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![npm @dijitalikiz/sdk](https://img.shields.io/npm/v/@dijitalikiz/sdk.svg?label=%40dijitalikiz%2Fsdk)](https://www.npmjs.com/package/@dijitalikiz/sdk)
+[![npm @dijitalikiz/react](https://img.shields.io/npm/v/@dijitalikiz/react.svg?label=%40dijitalikiz%2Freact)](https://www.npmjs.com/package/@dijitalikiz/react)
 [![PyPI](https://img.shields.io/pypi/v/dijitalikiz.svg)](https://pypi.org/project/dijitalikiz/)
 [![OpenAPI 3.1](https://img.shields.io/badge/OpenAPI-3.1.0-green.svg)](openapi/ikiz-api.yaml)
 
@@ -19,12 +21,18 @@ Point any developer or AI coding agent (**Antigravity, Cursor, Claude Code, Code
    # Put your server-side API key inside .env:
    DIJITALIKIZ_API_KEY=dk_live_xxxxxxxx.<48-hex>
    ```
-3. **Install, Build & Test:**
+3. **Install SDK Packages (npm / PyPI) or Build Monorepo:**
    ```bash
+   # TypeScript / JavaScript SDK & React Kit (from npm):
+   npm install @dijitalikiz/sdk @dijitalikiz/react
+
+   # MCP Server for AI IDEs (from npm):
+   npx @dijitalikiz/mcp-server
+
    # Python SDK (from PyPI):
    pip install dijitalikiz
 
-   # Monorepo (TypeScript/React/MCP packages):
+   # Or build & test the monorepo locally:
    npm install
    npm run build
    npm test
@@ -56,10 +64,10 @@ flowchart LR
 
 | Package | Path | Description |
 | :--- | :--- | :--- |
-| **`@dijitalikiz/sdk`** | [`packages/js`](packages/js) | Zero-runtime-dependency TypeScript/ESM `/v1` client (Node 18+, Cloudflare Workers, Bun, Deno). Full `/v1` coverage, typed `DijitalIkizError`, automatic `nabiz` heartbeat helper, and zero-credit `sandbox` mode. |
-| **`@dijitalikiz/react`** | [`packages/react`](packages/react) | `<DijitalIkizPlayer />`, `useDijitalIkizSession()` hook, and `<DijitalIkizKiosk />` (camera/mic pre-check, WebRTC WHEP, barge-in interrupt, fullscreen, idle reset, credit indicators). Accepts only a BFF proxy URL. |
+| **`@dijitalikiz/sdk`** | [`packages/js`](packages/js) | Zero-runtime-dependency TypeScript/ESM `/v1` client (Node 18+, Cloudflare Workers, Bun, Deno) — `npm i @dijitalikiz/sdk` ([npm](https://www.npmjs.com/package/@dijitalikiz/sdk)). Full `/v1` coverage, typed `DijitalIkizError`, automatic `nabiz` heartbeat helper, and zero-credit `sandbox` mode. |
+| **`@dijitalikiz/react`** | [`packages/react`](packages/react) | `<DijitalIkizPlayer />`, `useDijitalIkizSession()` hook, and `<DijitalIkizKiosk />` — `npm i @dijitalikiz/react` ([npm](https://www.npmjs.com/package/@dijitalikiz/react)). Accepts only a BFF proxy URL. |
 | **`dijitalikiz`** (Python) | [`packages/python`](packages/python) | Typed synchronous (`DijitalIkizClient`) and asynchronous (`AsyncDijitalIkizClient`) Python SDK built on `httpx` — `pip install dijitalikiz` ([PyPI](https://pypi.org/project/dijitalikiz/)). |
-| **`@dijitalikiz/mcp-server`** | [`packages/mcp-server`](packages/mcp-server) | Thin stdio MCP server for AI IDEs: `list_twins`, `get_usage`, `search_knowledge`, `get_credit_guide`, `get_integration_recipe`. |
+| **`@dijitalikiz/mcp-server`** | [`packages/mcp-server`](packages/mcp-server) | Thin stdio MCP server for AI IDEs — `npx @dijitalikiz/mcp-server` ([npm](https://www.npmjs.com/package/@dijitalikiz/mcp-server)): `list_twins`, `get_usage`, `search_knowledge`, `get_credit_guide`, `get_integration_recipe`. |
 
 ---
 

@@ -11,8 +11,21 @@
   },
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ilhankilic/dijitalikiz-sdk.git",
+    "directory": "packages/mcp-server"
+  },
+  "homepage": "https://dijitalikiz.app",
+  "bugs": {
+    "url": "https://github.com/ilhankilic/dijitalikiz-sdk/issues"
+  },
   "dependencies": {
     "@dijitalikiz/sdk": "0.1.0"
   },

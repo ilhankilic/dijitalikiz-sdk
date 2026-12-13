@@ -1,6 +1,7 @@
 # Dijitalİkiz SDK & AI Starter Kit
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![PyPI](https://img.shields.io/pypi/v/dijitalikiz.svg)](https://pypi.org/project/dijitalikiz/)
 [![OpenAPI 3.1](https://img.shields.io/badge/OpenAPI-3.1.0-green.svg)](openapi/ikiz-api.yaml)
 
 **Official MIT-licensed open-source developer SDK, React WebRTC/Kiosk kit, Python SDK, MCP server, and ready-to-run starter templates for [dijitalikiz.app](https://dijitalikiz.app).**
@@ -20,6 +21,10 @@ Point any developer or AI coding agent (**Antigravity, Cursor, Claude Code, Code
    ```
 3. **Install, Build & Test:**
    ```bash
+   # Python SDK (from PyPI):
+   pip install dijitalikiz
+
+   # Monorepo (TypeScript/React/MCP packages):
    npm install
    npm run build
    npm test
@@ -53,7 +58,7 @@ flowchart LR
 | :--- | :--- | :--- |
 | **`@dijitalikiz/sdk`** | [`packages/js`](packages/js) | Zero-runtime-dependency TypeScript/ESM `/v1` client (Node 18+, Cloudflare Workers, Bun, Deno). Full `/v1` coverage, typed `DijitalIkizError`, automatic `nabiz` heartbeat helper, and zero-credit `sandbox` mode. |
 | **`@dijitalikiz/react`** | [`packages/react`](packages/react) | `<DijitalIkizPlayer />`, `useDijitalIkizSession()` hook, and `<DijitalIkizKiosk />` (camera/mic pre-check, WebRTC WHEP, barge-in interrupt, fullscreen, idle reset, credit indicators). Accepts only a BFF proxy URL. |
-| **`dijitalikiz`** (Python) | [`packages/python`](packages/python) | Typed synchronous (`DijitalIkizClient`) and asynchronous (`AsyncDijitalIkizClient`) Python SDK built on `httpx`. |
+| **`dijitalikiz`** (Python) | [`packages/python`](packages/python) | Typed synchronous (`DijitalIkizClient`) and asynchronous (`AsyncDijitalIkizClient`) Python SDK built on `httpx` — `pip install dijitalikiz` ([PyPI](https://pypi.org/project/dijitalikiz/)). |
 | **`@dijitalikiz/mcp-server`** | [`packages/mcp-server`](packages/mcp-server) | Thin stdio MCP server for AI IDEs: `list_twins`, `get_usage`, `search_knowledge`, `get_credit_guide`, `get_integration_recipe`. |
 
 ---
